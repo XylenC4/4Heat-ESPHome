@@ -1,0 +1,8 @@
+/build/
+/images/
+/vendor/
+*.o
+*.elf
+*.map
+*.bin
+__pycache__/

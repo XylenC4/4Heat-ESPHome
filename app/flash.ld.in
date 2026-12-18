@@ -1,0 +1,46 @@
+ENTRY(Reset_Handler)
+
+MEMORY
+{
+  FLASH (rx)  : ORIGIN = @ORIGIN@, LENGTH = 0x40000   /* 256 KiB */
+  RAM   (rwx) : ORIGIN = 0x20000000, LENGTH = 0x8000    /* 32 KiB  */
+}
+
+__stack_top = 0x20007C00;          /* mailbox occupies 0x20007C00..0x20007FFF */
+
+SECTIONS
+{
+  .text @ORIGIN@ :
+  {
+    KEEP(*(.vectors))
+    *(.text*)
+    *(.rodata*)
+    . = ALIGN(4);
+  } > FLASH
+
+  __data_load = .;
+  .data : AT(__data_load)
+  {
+    . = ALIGN(4);
+    __data_start = .;
+    *(.data*)
+    . = ALIGN(4);
+    __data_end = .;
+  } > RAM
+
+  .bss (NOLOAD) :
+  {
+    . = ALIGN(4);
+    __bss_start = .;
+    *(.bss*)
+    *(COMMON)
+    . = ALIGN(4);
+    __bss_end = .;
+  } > RAM
+
+  .mailbox 0x20007C00 (NOLOAD) : { KEEP(*(.mailbox)) } > RAM
+
+  /* Survives a pin reset (not zeroed by startup, above the stack): used for
+     double-reset detection. */
+  .noinit 0x20007F00 (NOLOAD) : { KEEP(*(.noinit)) } > RAM
+}

@@ -1,0 +1,571 @@
+#include <string.h>
+#include "stove_link.h"
+#include "stove.h"
+#include "samd21_regs.h"
+#include "dbg.h"
+
+/* ---------------- timing (ms) ---------------- */
+#define T_BOOT        3000u    /* let the board settle after power-up        */
+#define T_FRAME         22u    /* one 20-byte frame at 9600 baud             */
+#define T_SCAN_WAIT     70u    /* reply window per id while discovering      */
+#define T_POLL_WAIT    300u    /* reply window per datapoint while polling   */
+#define T_IDENT_WAIT   300u
+#define T_WRITE_WAIT   300u    /* the board echoes a write after ~20 ms       */
+#define WRITE_TRIES      3
+#define WQ_MAX           8
+#define T_ROUND_GAP   2000u    /* pause between poll rounds                  */
+#define T_ABSENT_GAP 10000u    /* pause between rounds while nobody answers  */
+#define T_RETRY      60000u    /* after a discovery that found nothing       */
+#define T_REIDENT   600000u    /* re-check the board identity                */
+#define IDENT_TRIES      3
+#define MISMATCH_ROUNDS  3
+
+/* ---------------- discovery ranges ---------------- */
+typedef struct { char q; uint16_t from, to; } range_t;   /* query letter, ids inclusive; keep in ascending key order (B < J, then id) */
+#ifndef STOVE_SIM
+static const range_t k_ranges[] = {
+	{ 'A', 20000, 21999 },     /* read/write parameters  -> B */
+	{ 'I', 20000, 21999 },     /* read-only values        -> J (e.g. service counter 20118) */
+	{ 'I', 30000, 30999 },
+	{ 'I', 40000, 40999 },
+	{ 'I', 50000, 50999 },
+};
+#else   /* simulator: same logic, short ranges so a discovery takes seconds */
+static const range_t k_ranges[] = {
+	{ 'A', 20180, 20184 }, { 'A', 20490, 20499 }, { 'I', 20490, 20499 },
+	{ 'I', 30000, 30019 }, { 'I', 40000, 40009 }, { 'I', 50000, 50009 },
+};
+#endif
+#define NRANGES (sizeof(k_ranges) / sizeof(k_ranges[0]))
+
+/* ---------------- state ---------------- */
+uint8_t  g_link_state = LINK_WAIT;
+uint8_t  g_link_present;
+uint16_t g_disc_done, g_disc_total, g_disc_hits;
+uint8_t  g_disc_truncated;
+uint32_t g_link_rx_frames, g_link_tx_frames;
+uint16_t g_link_writes_ok, g_link_writes_failed;
+
+static uint32_t s_now, s_next_at, s_reident_at;
+static uint8_t  s_force_scan;
+static uint32_t s_ident;            /* identity from the current IDENT (0 = none) */
+static uint8_t  s_tries;
+
+/* outstanding query */
+static uint8_t  s_wait;             /* waiting for a reply */
+static char     s_q_letter;
+static uint32_t s_q_id;
+static uint32_t s_deadline;
+/* reply to it (filled by the frame parser) */
+static uint8_t  s_got;
+static char     s_r_val[12];
+
+/* writes (only on request: stove_link_write) */
+typedef struct { char l; uint32_t id; uint32_t v; } wr_t;
+static wr_t     s_wq[WQ_MAX];
+static uint8_t  s_wq_n, s_in_write, s_wr_tries;
+static uint8_t  s_def_valid;        /* query deferred while a write goes out */
+static char     s_def_q;
+static uint32_t s_def_id, s_def_wait;
+
+/* discovery */
+static uint8_t  s_rng;
+static uint16_t s_id;
+static uint32_t s_keys[DP_MAX];
+/* polling */
+static uint16_t s_poll_i, s_answered, s_mismatch;
+static uint8_t  s_was_absent;
+static uint32_t s_absent_since;
+
+/* ---------------- frames ---------------- */
+static uint8_t  s_rx[18];
+static uint8_t  s_rxn;               /* 0xFF = discard until next 0x08 */
+
+static void tx_frame(const char *f18);
+
+static uint32_t fnv1a(const char *p, int n)
+{
+	uint32_t h = 2166136261u;
+	while (n--) { h ^= (uint8_t)*p++; h *= 16777619u; }
+	return h ? h : 1;               /* 0 means "no identity" */
+}
+
+/* 12-char value -> number. Some boards prefix diagnostics with "SYEVO".
+   Returns 0 if the field is not numeric. */
+static int parse_val(const char *v, int32_t *out)
+{
+	int i = 0, n = 12;
+	uint32_t x = 0;
+	if (!memcmp(v, "SYEVO", 5)) i = 5;
+	if (i >= n) return 0;
+	for (; i < n; i++) {
+		uint32_t d;
+		if (v[i] < '0' || v[i] > '9') return 0;
+		d = (uint32_t)(v[i] - '0');
+		if (x > (0x7FFFFFFFu - d) / 10u) x = 0x7FFFFFFFu; else x = x * 10u + d;
+	}
+	*out = (int32_t)x;
+	return 1;
+}
+
+static void on_frame(const uint8_t *f)
+{
+	uint32_t id = 0;
+	int k;
+	if (f[0] < 'A' || f[0] > 'Z') return;
+	for (k = 1; k < 6; k++) {
+		if (f[k] < '0' || f[k] > '9') return;
+		id = id * 10u + (uint32_t)(f[k] - '0');
+	}
+	g_link_rx_frames++;
+	if (s_wait && s_in_write) {
+		/* the board echoes a write with the same letter (B) or the query letter (I) */
+		if (id == s_q_id && (f[0] == s_q_letter || f[0] == s_q_letter - 1)) {
+			memcpy(s_r_val, f + 6, 12);
+			s_got = 1;
+		}
+		return;
+	}
+	if (s_wait && f[0] == s_q_letter + 1 && id == s_q_id) {
+		memcpy(s_r_val, f + 6, 12);
+		s_got = 1;
+		return;
+	}
+	/* unsolicited / late answer for a datapoint we know: take the value */
+	{
+		int d = stove_find(DP_KEY(f[0], id));
+		int32_t v;
+		if (d >= 0 && parse_val((const char *)f + 6, &v)) stove_set_value(d, 1, v);
+	}
+}
+
+static void rx_byte(uint8_t c)
+{
+	if (c == 0x08) { s_rxn = 0; return; }
+	if (s_rxn == 0xFF) return;
+	if (c == 0x0D) {
+		if (s_rxn == 18) on_frame(s_rx);
+		s_rxn = 0xFF;
+		return;
+	}
+	if (s_rxn < 18) s_rx[s_rxn++] = c; else s_rxn = 0xFF;
+}
+
+/* ---------------- transport ---------------- */
+#define RXQ 128
+static volatile uint8_t  s_rxq[RXQ];
+static volatile uint8_t  s_rxh, s_rxt;      /* head written by ISR, tail by tick */
+
+#ifndef STOVE_SIM
+static volatile uint8_t  s_txb[20];
+static volatile uint8_t  s_txi, s_txn;
+
+void SERCOM4_Handler(void)
+{
+	uint8_t f = U4_INTFLAG;
+	if (f & U_INT_RXC) {
+		uint8_t c = (uint8_t)U4_DATA, h = s_rxh, n = (uint8_t)((h + 1) % RXQ);
+		if (U4_STATUS & U_STATUS_ERRS) U4_STATUS = U_STATUS_ERRS;
+		if (n != s_rxt) { s_rxq[h] = c; s_rxh = n; }
+	}
+	if ((f & U_INT_DRE) && (U4_INTENSET & U_INT_DRE)) {
+		if (s_txi < s_txn) U4_DATA = s_txb[s_txi++];
+		if (s_txi >= s_txn) U4_INTENCLR = U_INT_DRE;
+	}
+}
+
+static void uart_init(void)
+{
+	PM_APBCMASK |= PM_APBCMASK_SERCOM4;
+	GCLK_CLKCTRL = (uint16_t)(GCLK_ID_SERCOM4_CORE | (0u << 8) | (1u << 14));   /* GCLK0 = 8 MHz */
+	while (GCLK_STATUS & GCLK_SYNCBUSY_BIT) { }
+
+	U4_CTRLA = U_CTRLA_SWRST;
+	while (U4_SYNCBUSY & 1u) { }
+	U4_CTRLA = U_CTRLA_MODE_INT | U_CTRLA_TXPO(1) | U_CTRLA_RXPO(3) | U_CTRLA_DORD;  /* TX PAD2, RX PAD3 */
+	U4_BAUD  = 64278u;                         /* 65536 * (1 - 16 * 9600 / 8 MHz) */
+	U4_CTRLB = U_CTRLB_TXEN | U_CTRLB_RXEN;    /* 8 data bits, 1 stop bit, no parity */
+	while (U4_SYNCBUSY & (1u << 2)) { }
+
+	/* PB10 (even) and PB11 (odd) -> peripheral D */
+	PB_PMUX(5)    = (uint8_t)(PMUX_FUNC_D | (PMUX_FUNC_D << 4));
+	PB_PINCFG(10) = PINCFG_PMUXEN;
+	PB_PINCFG(11) = PINCFG_PMUXEN | PINCFG_INEN;
+
+	U4_CTRLA |= U_CTRLA_ENABLE;
+	while (U4_SYNCBUSY & 2u) { }
+	U4_INTENSET = U_INT_RXC;
+	NVIC_ISER = 1u << SERCOM4_IRQn;
+}
+
+static void tx_frame(const char *f18)
+{
+	int i;
+	U4_INTENCLR = U_INT_DRE;
+	s_txb[0] = 0x08;
+	for (i = 0; i < 18; i++) s_txb[1 + i] = (uint8_t)f18[i];
+	s_txb[19] = 0x0D;
+	s_txi = 0; s_txn = 20;
+	g_link_tx_frames++;
+	U4_INTENSET = U_INT_DRE;
+}
+static void sim_tick(void) { }
+
+#else   /* ---------------- STOVE_SIM: a simulated board on the same frame path ---------------- */
+#define SIM_MAX 48
+static uint32_t s_sim_key[SIM_MAX];
+static char     s_sim_val[SIM_MAX][12];
+static uint8_t  s_sim_n, s_sim_off, s_sim_all, s_sim_noident = 1;
+static uint32_t s_sim_writes;      /* B/J frames received (writes) */
+static uint32_t s_sim_badq;        /* queries with a non-zero value (must stay 0) */
+static uint32_t s_sim_lastw;       /* id of the last write */
+static char     s_sim_ident[12];
+static uint8_t  s_sim_out[20];
+static uint8_t  s_sim_pending;
+static uint32_t s_sim_due;
+
+static void uart_init(void) { }
+
+static void sim_queue_rx(const uint8_t *p, int n)
+{
+	int i;
+	for (i = 0; i < n; i++) {
+		uint8_t h = s_rxh, nx = (uint8_t)((h + 1) % RXQ);
+		if (nx == s_rxt) return;
+		s_rxq[h] = p[i]; s_rxh = nx;
+	}
+}
+
+static void tx_frame(const char *f)
+{
+	uint32_t id = 0;
+	int k, i;
+	g_link_tx_frames++;
+	for (k = 1; k < 6; k++) id = id * 10u + (uint32_t)(f[k] - '0');
+	if (f[0] == 'B' || f[0] == 'J') {                   /* a write */
+		s_sim_writes++; s_sim_lastw = id;
+		if (s_sim_off) return;
+		memcpy(s_sim_out + 1, f, 18); s_sim_out[0] = 0x08; s_sim_out[19] = 0x0D;
+		if (f[0] == 'J') s_sim_out[1] = 'I';            /* command echoed as I */
+		else {
+			for (i = 0; i < s_sim_n; i++) if (s_sim_key[i] == DP_KEY('B', id)) break;
+			if (i == s_sim_n) return;                   /* unknown parameter: silent */
+			memcpy(s_sim_val[i], f + 6, 12);            /* parameter changed */
+		}
+		s_sim_pending = 1;
+		s_sim_due = s_now + T_FRAME + 20u;
+		return;
+	}
+	for (k = 6; k < 18; k++) if (f[k] != '0') { s_sim_badq++; break; }
+	if (s_sim_off) return;
+	s_sim_out[0] = 0x08; s_sim_out[19] = 0x0D;
+	memcpy(s_sim_out + 1, f, 18);
+	s_sim_out[1] = (uint8_t)(f[0] + 1);
+	if (f[0] == 'C') {
+		if (s_sim_noident || id != 10000) return;
+		memcpy(s_sim_out + 7, s_sim_ident, 12);
+	} else if (s_sim_all) {
+		memcpy(s_sim_out + 7, "000000000042", 12);
+	} else {
+		for (i = 0; i < s_sim_n; i++)
+			if (s_sim_key[i] == DP_KEY(f[0] + 1, id)) break;
+		if (i == s_sim_n) return;                       /* unknown id: board stays silent */
+		memcpy(s_sim_out + 7, s_sim_val[i], 12);
+	}
+	s_sim_pending = 1;
+	s_sim_due = s_now + T_FRAME + 2u;                  /* our frame on the wire + reply */
+}
+
+static void sim_tick(void)
+{
+	if (s_sim_pending && (int32_t)(s_now - s_sim_due) >= 0) {
+		s_sim_pending = 0;
+		sim_queue_rx(s_sim_out, 20);
+	}
+}
+
+int stove_sim_config(const char *b, int len)
+{
+	int i = 0, n = 0;
+	if (len >= 6 && !memcmp(b, "WRITES", 6)) return (int)s_sim_writes;
+	if (len >= 5 && !memcmp(b, "LASTW", 5))  return (int)s_sim_lastw;
+	if (len >= 4 && !memcmp(b, "BADQ", 4))   return (int)s_sim_badq;
+	if (len >= 3 && !memcmp(b, "OFF", 3)) { s_sim_off = 1; return 0; }
+	if (len >= 2 && !memcmp(b, "ON", 2))  { s_sim_off = 0; return 0; }
+	if (len >= 3 && !memcmp(b, "ALL", 3)) { s_sim_all = 1; s_sim_off = 0; return 0; }
+	if (len >= 7 && !memcmp(b, "IDENT -", 7)) { s_sim_noident = 1; return 0; }
+	if (len >= 18 && !memcmp(b, "IDENT ", 6)) { memcpy(s_sim_ident, b + 6, 12); s_sim_noident = 0; return 0; }
+	s_sim_all = 0;
+	while (i < len) {
+		if (b[i] != '"') { i++; continue; }
+		{
+			int s = ++i;
+			while (i < len && b[i] != '"') i++;
+			if (i - s == 18 && b[s] >= 'A' && b[s] <= 'Z' && n < SIM_MAX) {
+				uint32_t id = 0; int k;
+				for (k = 1; k < 6; k++) id = id * 10u + (uint32_t)(b[s+k] - '0');
+				s_sim_key[n] = DP_KEY(b[s], id);
+				memcpy(s_sim_val[n], b + s + 6, 12);
+				n++;
+			}
+			i++;
+		}
+	}
+	s_sim_n = (uint8_t)n;
+	return n;
+}
+#endif
+
+/* ---------------- protocol engine ---------------- */
+static void start_write(void);
+
+static void do_query(char q, uint32_t id, uint32_t wait)
+{
+	char f[18];
+	int k;
+	uint32_t x = id;
+	f[0] = q;
+	for (k = 5; k >= 1; k--) { f[k] = (char)('0' + x % 10u); x /= 10u; }
+	memset(f + 6, '0', 12);
+	s_q_letter = q; s_q_id = id;
+	s_got = 0; s_wait = 1;
+	s_deadline = s_now + T_FRAME + wait;
+	tx_frame(f);
+}
+
+/* every query goes through here: a pending write is sent first */
+static void send_query(char q, uint32_t id, uint32_t wait)
+{
+	if (s_wq_n && !s_in_write) {
+		s_def_valid = 1; s_def_q = q; s_def_id = id; s_def_wait = wait;
+		start_write();
+		return;
+	}
+	do_query(q, id, wait);
+}
+
+static void tx_write(void)
+{
+	char f[18];
+	int k;
+	uint32_t x = s_wq[0].id, v = s_wq[0].v;
+	f[0] = s_wq[0].l;
+	for (k = 5; k >= 1; k--) { f[k] = (char)('0' + x % 10u); x /= 10u; }
+	for (k = 17; k >= 6; k--) { f[k] = (char)('0' + v % 10u); v /= 10u; }
+	s_q_letter = s_wq[0].l; s_q_id = s_wq[0].id;
+	s_got = 0; s_wait = 1;
+	s_deadline = s_now + T_FRAME + T_WRITE_WAIT;
+	tx_frame(f);
+}
+
+static void start_write(void)
+{
+	s_in_write = 1; s_wr_tries = 0;
+	tx_write();
+}
+
+static void write_done(void)
+{
+	wr_t w = s_wq[0];
+	uint8_t i;
+	if (!s_got && ++s_wr_tries < WRITE_TRIES) { tx_write(); return; }
+	if (w.l == 'B') {                              /* show the confirmed (or old) value */
+		int d = stove_find(DP_KEY('B', w.id));
+		int32_t v;
+		if (s_got && d >= 0 && parse_val(s_r_val, &v)) stove_set_value(d, 1, v);
+		else if (d >= 0) g_dp[d].dirty = 1;        /* HA control snaps back */
+	}
+	if (s_got) { g_link_writes_ok++; mb_log("stove: write confirmed"); }
+	else       { g_link_writes_failed++; mb_log("stove: write not confirmed"); }
+	for (i = 1; i < s_wq_n; i++) s_wq[i-1] = s_wq[i];
+	s_wq_n--;
+	if (s_wq_n) { s_wr_tries = 0; tx_write(); return; }
+	s_in_write = 0;
+	if (s_def_valid) { s_def_valid = 0; do_query(s_def_q, s_def_id, s_def_wait); }
+}
+
+int stove_link_write(char letter, uint32_t id, uint32_t value)
+{
+	uint8_t i;
+	if (letter == 'B') {
+		if (stove_find(DP_KEY('B', id)) < 0) return -1;      /* only discovered parameters */
+		if (value > 999999999u) return -1;
+	} else if (letter == 'J') {
+		if (!(id == STOVE_CMD_ON || id == STOVE_CMD_OFF || id == STOVE_CMD_UNBLOCK) || value != 1u) return -1;
+	} else return -1;
+	for (i = 0; i < s_wq_n; i++)
+		if (s_wq[i].l == letter && s_wq[i].id == id && !(s_in_write && i == 0)) { s_wq[i].v = value; return 0; }
+	if (s_wq_n >= WQ_MAX) return -1;
+	s_wq[s_wq_n].l = letter; s_wq[s_wq_n].id = id; s_wq[s_wq_n].v = value;
+	s_wq_n++;
+	return 0;
+}
+
+static void go_wait(uint32_t ms) { g_link_state = LINK_WAIT; s_next_at = s_now + ms; }
+
+static void go_ident(void)
+{
+	g_link_state = LINK_IDENT;
+	s_tries = 0; s_ident = 0;
+	send_query('C', 10000, T_IDENT_WAIT);
+}
+
+static void go_scan(void)
+{
+	uint16_t i;
+	g_link_state = LINK_SCAN;
+	g_disc_total = 0;
+	for (i = 0; i < NRANGES; i++) g_disc_total += (uint16_t)(k_ranges[i].to - k_ranges[i].from + 1);
+	g_disc_done = 0; g_disc_hits = 0; g_disc_truncated = 0;
+	s_rng = 0; s_id = k_ranges[0].from;
+	s_force_scan = 0;
+	mb_log("stove: discovering datapoints");
+	send_query(k_ranges[0].q, s_id, T_SCAN_WAIT);
+}
+
+static void go_poll(void)
+{
+	g_link_state = LINK_POLL;
+	s_poll_i = 0; s_answered = 0;
+	if (g_dp_count) send_query((char)(DP_LETTER(g_dp[0].key) - 1), DP_ID(g_dp[0].key), T_POLL_WAIT);
+	else go_wait(T_RETRY);
+}
+
+static void after_ident(void)
+{
+	s_reident_at = s_now + T_REIDENT;
+	s_mismatch = 0;
+	s_was_absent = 0;
+	if (!s_force_scan && g_dp_count && (s_ident == 0 || s_ident == stove_ident())) go_poll();
+	else go_scan();
+}
+
+static void scan_step(void)
+{
+	if (s_got) {
+		uint32_t key = DP_KEY(s_q_letter + 1, s_q_id);
+		if (g_disc_hits < DP_MAX) s_keys[g_disc_hits++] = key;   /* ascending: ranges are sorted */
+		else g_disc_truncated = 1;
+	}
+	g_disc_done++;
+	if (++s_id > k_ranges[s_rng].to || g_disc_truncated) {
+		if (++s_rng >= NRANGES || g_disc_truncated) {
+			uint16_t i;
+			g_link_present = g_disc_hits > 0;
+			if (!g_disc_hits) {                    /* nobody answered: keep what we have */
+				mb_log("stove: no answer, keeping stored set");
+				go_wait(T_RETRY);
+				return;
+			}
+			stove_adopt(s_keys, g_disc_hits, s_ident);
+			for (i = 0; i < g_dp_count; i++) stove_set_value(i, 0, 0);
+			s_was_absent = 0;
+			go_poll();
+			return;
+		}
+		s_id = k_ranges[s_rng].from;
+	}
+	send_query(k_ranges[s_rng].q, s_id, T_SCAN_WAIT);
+}
+
+static void poll_round_end(void)
+{
+	uint16_t i;
+	if (s_answered == 0) {                         /* stove unplugged -- or another board */
+		if (!s_was_absent) {
+			for (i = 0; i < g_dp_count; i++) stove_set_value(i, 0, 0);
+			s_absent_since = s_now;
+		}
+		g_link_present = 0; s_was_absent = 1;
+		/* a board without identity answer cannot be told apart from a silent
+		   one: after a while look once what answers (adopts only if anything does) */
+		if (s_ident == 0 && (int32_t)(s_now - s_absent_since) >= (int32_t)T_REIDENT) {
+			s_absent_since = s_now;
+			s_force_scan = 1;
+		}
+		go_wait(T_ABSENT_GAP);                     /* -> identity check, then poll or discover */
+		return;
+	}
+	g_link_present = 1;
+	if (s_was_absent) {                            /* back: maybe another board */
+		s_was_absent = 0;
+		go_ident();
+		return;
+	}
+	if ((uint32_t)s_answered * 2u < g_dp_count) {
+		if (++s_mismatch >= MISMATCH_ROUNDS) {
+			mb_log("stove: stored set no longer answers, rediscovering");
+			s_force_scan = 1;
+			go_ident();
+			return;
+		}
+	} else s_mismatch = 0;
+	if ((int32_t)(s_now - s_reident_at) >= 0) { go_ident(); return; }
+	go_wait(T_ROUND_GAP);
+}
+
+static void poll_step(void)
+{
+	if (s_got) {
+		int32_t v;
+		s_answered++;
+		if (s_poll_i < g_dp_count) {
+			if (parse_val(s_r_val, &v)) stove_set_value(s_poll_i, 1, v);
+		}
+	}
+	if (++s_poll_i >= g_dp_count) { poll_round_end(); return; }
+	send_query((char)(DP_LETTER(g_dp[s_poll_i].key) - 1), DP_ID(g_dp[s_poll_i].key), T_POLL_WAIT);
+}
+
+static void ident_step(void)
+{
+	if (s_got) {
+		s_ident = fnv1a(s_r_val, 12);
+		after_ident();
+		return;
+	}
+	if (++s_tries < IDENT_TRIES) { send_query('C', 10000, T_IDENT_WAIT); return; }
+	s_ident = 0;                                   /* board has no identity answer */
+	after_ident();
+}
+
+void stove_link_init(void)
+{
+	s_rxn = 0xFF;
+	uart_init();
+	go_wait(T_BOOT);
+}
+
+void stove_link_rescan(void)
+{
+	s_force_scan = 1;
+	if (g_link_state != LINK_SCAN && !s_in_write) { s_wait = 0; go_ident(); }
+}
+
+void stove_link_tick(uint32_t ms)
+{
+	s_now = ms;
+	sim_tick();
+	while (s_rxt != s_rxh) {
+		uint8_t c = s_rxq[s_rxt];
+		s_rxt = (uint8_t)((s_rxt + 1) % RXQ);
+		rx_byte(c);
+	}
+	if (g_link_state == LINK_WAIT && !s_wait) {
+		if (s_wq_n) { s_def_valid = 0; start_write(); return; }   /* idle: write now */
+		if ((int32_t)(s_now - s_next_at) < 0) return;
+		if (g_dp_count && !s_force_scan && g_link_present &&
+		    (int32_t)(s_now - s_reident_at) < 0) go_poll();
+		else go_ident();                           /* boot, absent, rediscovery, periodic */
+		return;
+	}
+	if (!s_wait) return;
+	if (!s_got && (int32_t)(s_now - s_deadline) < 0) return;
+	s_wait = 0;
+	if (s_in_write) { write_done(); return; }
+	switch (g_link_state) {
+	case LINK_IDENT: ident_step(); break;
+	case LINK_SCAN:  scan_step();  break;
+	case LINK_POLL:  poll_step();  break;
+	}
+}

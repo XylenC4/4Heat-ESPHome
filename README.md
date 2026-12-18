@@ -1,0 +1,116 @@
+# 4Heat SAMW25 custom firmware
+
+Open-source replacement firmware for the **4Heat** Wi-Fi module — a Microchip
+**SAMW25** (SAMD21G18A Cortex-M0+ + ATWINC1500 Wi-Fi). It gives the module a
+local, cloud-free setup experience, over-the-air updates, and a native
+**Home Assistant** interface. Bare-metal C, no RTOS.
+
+## Features
+
+- **Wi-Fi setup portal** — open SoftAP + captive portal with a **live network
+  scan** (SSID + signal strength), manual SSID entry, and a **rescan** button.
+- **Persistent credentials** in flash, with automatic station reconnect.
+- **Web firmware update** (`/update`) — upload an app image; it is CRC-verified,
+  staged, and applied by a small resident bootloader. Power-fail safe (a bad or
+  interrupted upload is never applied).
+- **Double-press reset** to force the setup portal back up.
+- **Watchdog** (~8 s) — the module resets and recovers by itself if it ever hangs.
+- **Home Assistant via the ESPHome native API** (TCP 6053, plaintext) — no
+  cloud, no MQTT broker, no custom HA plugin. Add it in HA under
+  *Settings → Devices → ESPHome* by the module's IP. The device shows up as
+  **4Heat-ESPHome**.
+- **Stove serial link** (`app/stove_link.c`) — same port as the original
+  module: SERCOM4 USART, PB10 = TX, PB11 = RX, 9600 8N1, half duplex. Every
+  frame is 20 bytes: `0x08`, letter, 5-digit ID, 12-char value, `0x0D`.
+  On its own the link only sends **read** queries (`A` read/write datapoint,
+  `I` read-only datapoint, `C` board identity); `B`/`J` frames write to the
+  stove and are sent only on an explicit command from Home Assistant.
+- **Runtime datapoint discovery** — like the original module, nothing about the
+  stove is hardcoded. The board is identified first; on a board seen for the
+  first time every ID in A20000–21999 and I20000–21999 / 30000–30999 /
+  40000–40999 / 50000–50999 is queried once (about 11 minutes) and every ID that answers
+  becomes an ESPHome sensor (named by its ID, e.g. `J30006`, raw value). The set
+  is remembered in flash with the board identity, so after a power cycle it is
+  polled straight away (values unknown until the stove answers). A different
+  board (new identity, or most stored IDs no longer answering) is rediscovered
+  and replaces the set; Home Assistant is disconnected so it re-reads the
+  entity list. A silent stove only marks the values unknown.
+- **Stove controls** in Home Assistant:
+  - buttons **Power on**, **Power off** and **Unblock** (commands `J30253`,
+    `J30254`, `J30255` with value 1);
+  - one number control per discovered read/write parameter (`B…`, e.g.
+    "B20493 set"), **disabled by default** and in the Configuration section,
+    since some parameters are technical settings: enable only the ones you want.
+  - `B20182` (the controller's service password, on boards that report it) is
+    published as a sensor too, but disabled by default.
+
+  Writes go out between polls (immediately, even during a discovery), are
+  retried 3 times, and the board's echo updates the value. Only discovered `B`
+  parameters (0–999999) and those three commands are accepted; anything else
+  is refused and the control snaps back.
+- **Status page** shows the link state and has a *Rediscover stove datapoints*
+  button; `GET /stove.txt` lists the link state (incl. confirmed/failed writes) and
+  every raw value.
+
+> Not yet verified on a real stove: whether every controller board stays silent
+> for IDs it does not have (if it answers all of them, discovery stops at 128
+> datapoints and `/stove.txt` shows `trunc=1`), how each board confirms writes,
+> and whether older boards use the same on/off/unblock commands. A test-only build
+> (`EXTRA=-DSTOVE_SIM ./build.sh ...`) replaces the UART with a simulated board
+> configured via `POST /stove-sim`; never ship it.
+
+## Layout
+
+```
+app/    application (setup portal, web OTA, ESPHome API, stove serial link, flash/NVM, WINC bring-up)
+boot/   minimal bootloader: validates the app, applies a staged OTA, jumps to it
+tools/  SWD flashing helpers (ESP32 + MicroPython as a bit-banged SWD programmer)
+```
+
+## Build
+
+Requires `arm-none-eabi-gcc`.
+
+```sh
+tools/fetch_driver.sh          # fetch the ATWINC host driver (Arduino WiFi101) into vendor/
+./build_boot.sh                # -> images/boot.bin   (bootloader @ 0x00000)
+./build.sh 0x00002000          # -> build/fw.bin      (application @ 0x02000)
+```
+
+## Flash (SWD)
+
+Any SWD programmer works. The included `tools/` use an ESP32 running MicroPython
+as a bit-banged SWD host (see `tools/samd_flash.py`): write `boot.bin` at
+`0x00000` and the app at `0x02000`.
+
+> ⚠️ Flashing replaces whatever is currently on the module. Make a full backup
+> of the module's flash first if you want to be able to revert.
+
+## Flash map
+
+| Address   | Region                      |
+|-----------|-----------------------------|
+| `0x00000` | bootloader (8 KB)           |
+| `0x02000` | application                 |
+| `0x20000` | OTA staging                 |
+| `0x3E000` | config (Wi-Fi credentials)  |
+| `0x3E400` | remembered stove datapoints |
+| `0x3F000` | reserved (EEPROM emulation area set in the NVM user row; not erasable by the app) |
+
+## Disclaimer
+
+This is an independent, community project. It is **not affiliated with,
+authorized, sponsored, or endorsed by** the maker of the "4Heat" product or any
+related company. "4Heat" and any other product or company names are trademarks
+of their respective owners and are used here only descriptively, to identify the
+hardware this firmware is compatible with. No manufacturer firmware, code, or
+other proprietary material is included in this repository.
+
+Use at your own risk. Flashing custom firmware may void warranties and can
+render the device inoperable; you are responsible for complying with the laws
+and agreements that apply to you.
+
+## License
+
+MIT — see [LICENSE](LICENSE). The ATWINC host driver fetched into `vendor/` is
+third-party code under its own license.

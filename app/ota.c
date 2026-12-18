@@ -1,0 +1,83 @@
+/* OTA over Wi-Fi: stream the raw POST /ota body into the staging flash region
+   incrementally, record length+crc in config, set OTA_PENDING, reboot.
+   The bootloader then copies staging -> app and clears the flag. */
+#include <stdint.h>
+#include "nvm.h"
+#include "cfg.h"
+#include "flash_map.h"
+#include "samd21_regs.h"
+#include "dbg.h"
+
+static uint32_t g_off;                    /* bytes flushed to staging */
+static uint32_t g_total;
+static uint32_t g_row32[FLASH_ROW_SZ/4];  /* 256-byte row, word aligned */
+static uint16_t g_fill;
+static uint8_t  g_active;
+
+static uint8_t *g_row = (uint8_t *)g_row32;
+
+static void flush_row(void)
+{
+	int p;
+	if (g_fill == 0) return;
+	while (g_fill < FLASH_ROW_SZ) g_row[g_fill++] = 0xFF;   /* pad */
+	if (g_off + FLASH_ROW_SZ <= STAGE_MAX) {
+		nvm_erase_row(STAGE_BASE + g_off);
+		for (p = 0; p < (int)FLASH_ROW_SZ; p += FLASH_PAGE_SZ)
+			nvm_write_page(STAGE_BASE + g_off + p, (const uint32_t *)(g_row + p));
+	}
+	g_off += FLASH_ROW_SZ;
+	g_fill = 0;
+}
+
+void ota_begin(uint32_t total)
+{
+	g_off = 0; g_fill = 0; g_total = total; g_active = 1;
+	MB.d1 = total;
+	mb_log("ota: begin");
+}
+
+void ota_feed(const uint8_t *data, uint32_t n)
+{
+	uint32_t i;
+	if (!g_active) return;
+	for (i = 0; i < n; i++) {
+		g_row[g_fill++] = data[i];
+		if (g_fill == FLASH_ROW_SZ) flush_row();
+	}
+	MB.d2 = g_off + g_fill;
+}
+
+int ota_finalize(void)
+{
+	cfg_t c;
+	uint32_t crc;
+	if (!g_active) return 0;
+	flush_row();
+	crc = crc32((const uint8_t *)STAGE_BASE, g_total);
+	cfg_load(&c);
+	c.flags     |= CFG_FLAG_OTA_PENDING;
+	c.staged_len = g_total;
+	c.staged_crc = crc;
+	cfg_save(&c);
+	g_active = 0;
+	mb_log("ota: staged, rebooting");
+	return 1;
+}
+
+const char *ota_http_page(void)
+{
+	return
+	"<h2>Firmware update</h2>"
+	"<p style='font-size:13px;color:#666'>Upload an app image (.bin). The module "
+	"verifies the CRC, then reboots and applies it. If the upload is incomplete it is ignored.</p>"
+	"<input type=file id=f accept='.bin'>"
+	"<button onclick='u()'>Upload &amp; apply</button><p id=s></p>"
+	"<p><a href='/'>&larr; Back</a></p>"
+	"<script>function u(){var f=document.getElementById('f').files[0];if(!f){return}"
+	"var r=new FileReader();r.onload=function(){var s=document.getElementById('s');"
+	"s.innerText='Uploading '+f.size+' bytes...';"
+	"fetch('/ota',{method:'POST',body:r.result}).then(x=>x.text())"
+	".then(t=>{s.innerText=t+' \\u2014 rebooting, reconnect in ~15s'})"
+	".catch(e=>{s.innerText='upload failed'})};r.readAsArrayBuffer(f)}</script>";
+}

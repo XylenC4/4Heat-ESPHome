@@ -1,0 +1,507 @@
+/* Captive portal + status server for the SAMW25 custom firmware.
+   AP mode : DNS catch-all (all names -> our IP) + HTTP Wi-Fi setup form.
+   STA mode: HTTP status page (+ OTA upload, wired in ota.c).            */
+#include <string.h>
+#include "socket/include/socket.h"
+#include "driver/include/m2m_types.h"
+#include "portal.h"
+#include "esphome_api.h"
+#include "netlist.h"
+#include "cfg.h"
+#include "stove.h"
+#include "stove_link.h"
+#include "dbg.h"
+
+extern void reboot(void);
+/* set to request a live rescan (handled in main's loop); AP is dropped+rebuilt */
+extern volatile uint8_t g_rescan;
+/* Save creds parsed from the setup form (ssid/psk); sec: 1=open,2=wpa. */
+extern void app_save_creds(const char *ssid, const char *psk, uint8_t sec);
+/* OTA hooks (ota.c): stream POST /ota body to staging flash.               */
+extern void ota_begin(uint32_t total);
+extern void ota_feed(const uint8_t *data, uint32_t n);
+extern int  ota_finalize(void);
+extern const char *ota_http_page(void);
+
+#define NCLI 3
+typedef struct {
+	SOCKET  s;
+	uint8_t used;
+	uint8_t sending;
+	uint8_t reboot_after;
+	uint8_t rescan_after;
+	uint8_t mode;              /* 0 = normal HTTP, 1 = OTA streaming */
+	uint16_t blen;
+	int      txtotal, txsent;  /* chunked response send */
+	uint32_t ota_total;
+	uint32_t ota_written;
+	uint32_t last;             /* ms of the last socket event (stale-slot reaper) */
+	char    buf[2048];
+} cli_t;
+
+/* A live client socket always gets an event within the WINC recv timeout
+   (20 s); a slot silent for longer lost its socket (id reused / closed by the
+   WINC) and is freed WITHOUT close(), since the id may belong to someone else. */
+#define CLI_STALE_MS 25000u
+
+#define TX_CHUNK 1024          /* max bytes per WINC send() (safe margin) */
+/* bytes kept free at the end of the setup page so the form tail
+   (</select> + SSID/password inputs + button + links) is ALWAYS emitted,
+   even after the last network option overshoots the loop guard. */
+#define PAGE_TAIL_RESERVE 420
+
+static cli_t  gCli[NCLI];
+static SOCKET gDns  = -1;
+static SOCKET gHttp = -1;
+static uint8_t gAp;
+static uint8_t gIp[4];
+static uint8_t gDnsBuf[512];
+static uint8_t gDnsResp[512];
+static uint32_t gNow;           /* ms, updated by portal_tick() */
+
+/* ---------- small helpers ---------- */
+static cli_t *cli_find(SOCKET s){ int i; for(i=0;i<NCLI;i++) if(gCli[i].used&&gCli[i].s==s) return &gCli[i]; return 0; }
+static cli_t *cli_alloc(SOCKET s){ int i; for(i=0;i<NCLI;i++) if(!gCli[i].used){ gCli[i].used=1;gCli[i].s=s;gCli[i].blen=0;gCli[i].sending=0;gCli[i].reboot_after=0;gCli[i].rescan_after=0;gCli[i].mode=0;gCli[i].txtotal=0;gCli[i].txsent=0;gCli[i].ota_total=0;gCli[i].ota_written=0;gCli[i].last=gNow; return &gCli[i];} return 0; }
+
+void portal_forget_sock(int8_t sock){ int i; for(i=0;i<NCLI;i++) if(gCli[i].used&&gCli[i].s==sock) gCli[i].used=0; }
+
+void portal_tick(uint32_t ms){
+	int i;
+	gNow = ms;
+	for (i=0;i<NCLI;i++)
+		if (gCli[i].used && ms - gCli[i].last > CLI_STALE_MS) { gCli[i].used = 0; mb_log("portal: reaped stale slot"); }
+}
+
+/* start/continue sending c->buf[0..txtotal) in TX_CHUNK pieces */
+static void tx_start(cli_t *c, int n){
+	int chunk = n>TX_CHUNK ? TX_CHUNK : n;
+	c->sending=1; c->txtotal=n; c->txsent=chunk;
+	send(c->s, c->buf, (uint16)chunk, 0);
+}
+static void cli_free(cli_t *c){ c->used=0; }
+
+static int find_hdr_end(const char *b, int n)
+{
+	int i;
+	for (i = 0; i + 3 < n; i++)
+		if (b[i]=='\r'&&b[i+1]=='\n'&&b[i+2]=='\r'&&b[i+3]=='\n') return i+4;
+	return -1;
+}
+
+static int hdr_int(const char *b, int n, const char *name)
+{
+	int nl = (int)strlen(name), i, v;
+	for (i = 0; i + nl < n; i++) {
+		if (!strncasecmp(b+i, name, nl)) {
+			i += nl; while (i<n && (b[i]==' '||b[i]==':')) i++;
+			v = 0; while (i<n && b[i]>='0'&&b[i]<='9'){ v=v*10+(b[i]-'0'); i++; }
+			return v;
+		}
+	}
+	return -1;
+}
+
+static int url_decode(char *dst, const char *src, int srclen, int dstmax)
+{
+	int i=0,o=0;
+	while (i<srclen && o<dstmax-1) {
+		char c=src[i];
+		if (c=='+'){ dst[o++]=' '; i++; }
+		else if (c=='%'&&i+2<srclen){
+			int hi=src[i+1],lo=src[i+2];
+			hi=(hi>='a')?hi-'a'+10:(hi>='A')?hi-'A'+10:hi-'0';
+			lo=(lo>='a')?lo-'a'+10:(lo>='A')?lo-'A'+10:lo-'0';
+			dst[o++]=(char)((hi<<4)|lo); i+=3;
+		} else { dst[o++]=c; i++; }
+	}
+	dst[o]=0; return o;
+}
+
+/* find value of form field "key=" in body [p,end); writes decoded to out. */
+static int form_field(const char *body, int blen, const char *key, char *out, int outmax)
+{
+	int kl=(int)strlen(key), i;
+	out[0]=0;
+	for (i=0;i<blen;i++){
+		if ((i==0 || body[i-1]=='&') && i+kl<blen && !strncmp(body+i,key,kl) && body[i+kl]=='='){
+			int vs=i+kl+1, ve=vs; while(ve<blen&&body[ve]!='&') ve++;
+			return url_decode(out, body+vs, ve-vs, outmax);
+		}
+	}
+	return 0;
+}
+
+/* ---------- HTTP responses ---------- */
+static const char HDR_HTML[] =
+	"HTTP/1.0 200 OK\r\nContent-Type:text/html\r\nConnection:close\r\n\r\n";
+
+/* shared <head> + CSS (compact) */
+static const char HEAD[] =
+	"<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"
+	"<title>4Heat</title><style>"
+	"body{font-family:system-ui,Segoe UI,Roboto,sans-serif;max-width:430px;margin:22px auto;padding:0 16px;color:#222}"
+	"h2{color:#c0392b;margin:.2em 0}label{font-size:13px;color:#666}"
+	"select,input,button{width:100%;padding:9px;margin:5px 0;box-sizing:border-box;font-size:16px;border:1px solid #ccc;border-radius:7px}"
+	"button{background:#c0392b;color:#fff;border:0;font-weight:600}a{color:#c0392b}"
+	"</style>";
+
+/* append helpers (bounded) */
+static int sapp(char *b, int n, int max, const char *s){
+	int l=(int)strlen(s); if (n+l < max){ memcpy(b+n,s,l); n+=l; } return n;
+}
+static int iapp(char *b, int n, int max, int v){
+	char t[12]; int k=0, neg=0;
+	if (v<0){ neg=1; v=-v; }
+	do { t[k++]='0'+(v%10); v/=10; } while (v);
+	if (neg && n<max) b[n++]='-';
+	while (k && n<max) b[n++]=t[--k];
+	return n;
+}
+
+static int page_setup(char *b, int max)
+{
+	int n=0, i;
+	n=sapp(b,n,max,HDR_HTML);
+	n=sapp(b,n,max,HEAD);
+	n=sapp(b,n,max,"<h2>4Heat Wi-Fi Setup</h2><form method=POST action=/save>"
+	               "<label>Network</label>"
+	               "<select id=sel onchange='if(sel.value)ssid.value=sel.value'>"
+	               "<option value=''>");
+	n=sapp(b,n,max, g_net_count ? "-- choose a network --" : "-- no networks found --");
+	n=sapp(b,n,max,"</option>");
+	for (i=0; i<g_net_count && n < max - PAGE_TAIL_RESERVE; i++){  /* reserve room for the form tail */
+		n=sapp(b,n,max,"<option value=\"");
+		n=sapp(b,n,max,g_nets[i].ssid);
+		n=sapp(b,n,max,"\">");
+		n=sapp(b,n,max,g_nets[i].ssid);
+		n=sapp(b,n,max," (");
+		n=iapp(b,n,max,g_nets[i].rssi);
+		n=sapp(b,n,max," dBm)");
+		if (g_nets[i].auth != 1) n=sapp(b,n,max," \xF0\x9F\x94\x92");  /* lock emoji */
+		n=sapp(b,n,max,"</option>");
+	}
+	n=sapp(b,n,max,"</select>"
+	               "<input id=ssid name=ssid placeholder='SSID' maxlength=32>"
+	               "<input name=psk type=password placeholder='Password (blank = open)' maxlength=63>"
+	               "<button type=submit>Save &amp; Connect</button></form>"
+	               "<p><a href='/rescan'>&#8635; Rescan networks</a> &middot; "
+	               "<a href='/update'>Firmware update</a></p>");
+	return n;
+}
+
+static int page_rescan(char *b, int max)
+{
+	int n=0;
+	n=sapp(b,n,max,HDR_HTML);
+	n=sapp(b,n,max,"<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"
+	               "<meta http-equiv=refresh content='9;url=/'><title>4Heat</title>"
+	               "<style>body{font-family:system-ui,sans-serif;max-width:430px;margin:22px auto;"
+	               "padding:0 16px;color:#222}h2{color:#c0392b}</style>");
+	n=sapp(b,n,max,"<h2>Rescanning&hellip;</h2>"
+	               "<p>Refreshing the network list. The setup Wi-Fi drops for a moment &mdash; "
+	               "if your device doesn't rejoin <b>4Heat-Setup</b> automatically, reconnect to it. "
+	               "This page reloads in a few seconds.</p>");
+	return n;
+}
+
+static int page_saved(char *b, int max)
+{
+	int n=0;
+	n=sapp(b,n,max,HDR_HTML);
+	n=sapp(b,n,max,HEAD);
+	n=sapp(b,n,max,"<h2>Saved</h2><p>Connecting to your network and rebooting&hellip;</p>"
+	               "<p style='font-size:13px;color:#666'>If the password was wrong, "
+	               "double-press reset to return to this setup page.</p>");
+	return n;
+}
+
+static int page_status(char *b, int max)
+{
+	int n=0, i;
+	n=sapp(b,n,max,HDR_HTML);
+	n=sapp(b,n,max,HEAD);
+	n=sapp(b,n,max,"<h2>4Heat module</h2><p>Connected. IP: ");
+	for (i=0;i<4;i++){ n=iapp(b,n,max,gIp[i]); if(i<3) n=sapp(b,n,max,"."); }
+	n=sapp(b,n,max,"</p><p>Stove: ");
+	if (g_link_state == LINK_SCAN) {
+		n=sapp(b,n,max,"discovering datapoints, ");
+		n=iapp(b,n,max,(int)((uint32_t)g_disc_done * 100u / (g_disc_total ? g_disc_total : 1)));
+		n=sapp(b,n,max,"% (found ");
+		n=iapp(b,n,max,(int)g_disc_hits);
+		n=sapp(b,n,max,")");
+	} else if (g_link_present) {
+		n=sapp(b,n,max,"connected, ");
+		n=iapp(b,n,max,(int)g_dp_count);
+		n=sapp(b,n,max," datapoints");
+	} else {
+		n=sapp(b,n,max,"not answering (");
+		n=iapp(b,n,max,(int)g_dp_count);
+		n=sapp(b,n,max," datapoints remembered)");
+	}
+	n=sapp(b,n,max,"</p><form method='POST' action='/stove-rescan'><button>Rediscover stove datapoints</button></form>"
+	               "<p>Home Assistant: add the ESPHome integration by this IP.</p>"
+	               "<p><a href='/update'>Firmware update</a></p>");
+	return n;
+}
+
+/* plain-text link diagnostics: state line, then "Lnnnnn=value" per datapoint */
+static int page_stove_txt(char *b, int max)
+{
+	static const char *const st[] = { "wait", "ident", "scan", "poll" };
+	int n=0, i;
+	n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nConnection:close\r\n\r\nstate=");
+	n=sapp(b,n,max,st[g_link_state & 3]);
+	n=sapp(b,n,max," present="); n=iapp(b,n,max,g_link_present);
+	n=sapp(b,n,max," dps=");     n=iapp(b,n,max,(int)g_dp_count);
+	n=sapp(b,n,max," ident=");   n=iapp(b,n,max,(int)(stove_ident() & 0x7FFFFFFFu));
+	n=sapp(b,n,max," scan=");    n=iapp(b,n,max,(int)g_disc_done);
+	n=sapp(b,n,max,"/");         n=iapp(b,n,max,(int)g_disc_total);
+	n=sapp(b,n,max," hits=");    n=iapp(b,n,max,(int)g_disc_hits);
+	n=sapp(b,n,max," trunc=");   n=iapp(b,n,max,g_disc_truncated);
+	n=sapp(b,n,max," tx=");      n=iapp(b,n,max,(int)g_link_tx_frames);
+	n=sapp(b,n,max," rx=");      n=iapp(b,n,max,(int)g_link_rx_frames);
+	n=sapp(b,n,max," wr_ok=");   n=iapp(b,n,max,(int)g_link_writes_ok);
+	n=sapp(b,n,max," wr_fail="); n=iapp(b,n,max,(int)g_link_writes_failed);
+	n=sapp(b,n,max,"\n");
+	for (i=0; i<(int)g_dp_count && n < max-24; i++) {
+		char id[8];
+		uint32_t x = DP_ID(g_dp[i].key); int k;
+		id[0] = DP_LETTER(g_dp[i].key);
+		for (k=5;k>=1;k--){ id[k]=(char)('0'+x%10u); x/=10u; }
+		id[6]='='; id[7]=0;
+		n=sapp(b,n,max,id);
+		if (g_dp[i].valid) n=iapp(b,n,max,(int)g_dp[i].val); else n=sapp(b,n,max,"?");
+		n=sapp(b,n,max,"\n");
+	}
+	return n;
+}
+
+static int page_update(char *b, int max)
+{
+	int n=0;
+	n=sapp(b,n,max,HDR_HTML);
+	n=sapp(b,n,max,HEAD);
+	n=sapp(b,n,max,ota_http_page());
+	return n;
+}
+
+/* ---------- request dispatch ---------- */
+static void handle_request(cli_t *c)
+{
+	int he = find_hdr_end(c->buf, c->blen);
+	int n;
+	c->buf[c->blen < (int)sizeof(c->buf) ? c->blen : (int)sizeof(c->buf)-1] = 0;
+
+	if (!strncmp(c->buf, "POST /save", 10)) {
+		char ssid[33], psk[65];
+		int bodylen = c->blen - he;
+		form_field(c->buf+he, bodylen, "ssid", ssid, sizeof(ssid));
+		form_field(c->buf+he, bodylen, "psk",  psk,  sizeof(psk));
+		if (ssid[0]) {
+			app_save_creds(ssid, psk, psk[0] ? 2 : 1);
+			n = page_saved(c->buf, sizeof(c->buf));
+			c->reboot_after = 1;
+		} else {
+			n = gAp ? page_setup(c->buf, sizeof(c->buf)) : page_status(c->buf, sizeof(c->buf));
+		}
+#ifdef STOVE_SIM
+	} else if (!strncmp(c->buf, "POST /stove-sim", 15)) {
+		/* TEST BUILDS ONLY: configure the simulated stove board, or "CLEAR" */
+		int bodylen = c->blen - he, r = -1;
+		if (bodylen >= 5 && !strncmp(c->buf + he, "CLEAR", 5)) stove_forget();
+		else r = stove_sim_config(c->buf + he, bodylen);
+		n = sapp(c->buf, 0, sizeof(c->buf), "HTTP/1.0 200 OK\r\nConnection:close\r\n\r\nsim=");
+		n = iapp(c->buf, n, sizeof(c->buf), r);
+#endif
+	} else if (!gAp && !strncmp(c->buf, "POST /stove-rescan", 18)) {
+		stove_link_rescan();
+		n = page_status(c->buf, sizeof(c->buf));
+	} else if (!strncmp(c->buf, "GET /stove.txt", 14)) {
+		n = page_stove_txt(c->buf, sizeof(c->buf));
+	} else if (!strncmp(c->buf, "GET /update", 11)) {
+		n = page_update(c->buf, sizeof(c->buf));
+	} else if (gAp && !strncmp(c->buf, "GET /rescan", 11)) {
+		n = page_rescan(c->buf, sizeof(c->buf));
+		c->rescan_after = 1;
+	} else {
+		n = gAp ? page_setup(c->buf, sizeof(c->buf)) : page_status(c->buf, sizeof(c->buf));
+	}
+	tx_start(c, n);
+}
+
+static int request_complete(cli_t *c)
+{
+	int he = find_hdr_end(c->buf, c->blen);
+	if (he < 0) return 0;
+	if (!strncmp(c->buf, "POST", 4)) {
+		int cl = hdr_int(c->buf, he, "Content-Length");
+		if (cl < 0) cl = 0;
+		return (c->blen - he) >= cl;
+	}
+	return 1;  /* GET */
+}
+
+/* ---------- DNS ---------- */
+static void dns_reply(tstrSocketRecvMsg *r)
+{
+	int qlen = r->s16BufferSize, o;
+	if (qlen < 12 || qlen > (int)sizeof(gDnsResp)-20) return;
+	memcpy(gDnsResp, r->pu8Buffer, qlen);
+	gDnsResp[2]=0x81; gDnsResp[3]=0x80;   /* response, recursion available */
+	gDnsResp[6]=0x00; gDnsResp[7]=0x01;   /* ANCOUNT = 1 */
+	o = qlen;
+	gDnsResp[o++]=0xC0; gDnsResp[o++]=0x0C;              /* name -> offset 12 */
+	gDnsResp[o++]=0x00; gDnsResp[o++]=0x01;              /* type A  */
+	gDnsResp[o++]=0x00; gDnsResp[o++]=0x01;              /* class IN */
+	gDnsResp[o++]=0; gDnsResp[o++]=0; gDnsResp[o++]=0; gDnsResp[o++]=60; /* TTL */
+	gDnsResp[o++]=0x00; gDnsResp[o++]=0x04;              /* RDLENGTH 4 */
+	gDnsResp[o++]=gIp[0]; gDnsResp[o++]=gIp[1]; gDnsResp[o++]=gIp[2]; gDnsResp[o++]=gIp[3];
+	sendto(gDns, gDnsResp, (uint16)o, 0,
+	       (struct sockaddr *)&r->strRemoteAddr, sizeof(struct sockaddr_in));
+}
+
+/* ---------- socket callback ---------- */
+void portal_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg)
+{
+	if (esphome_owns(sock)) { esphome_sock_cb(sock, u8Msg, pvMsg); return; }
+	MB.sock_evt = ((uint32_t)(uint8_t)sock << 16) | u8Msg;
+
+	if (sock == gDns) {
+		switch (u8Msg) {
+		case SOCKET_MSG_BIND: {
+			tstrSocketBindMsg *m=(tstrSocketBindMsg*)pvMsg;
+			if (m && m->status==0) recvfrom(gDns, gDnsBuf, sizeof(gDnsBuf), 0);
+		} break;
+		case SOCKET_MSG_RECVFROM: {
+			tstrSocketRecvMsg *r=(tstrSocketRecvMsg*)pvMsg;
+			if (r && r->s16BufferSize>0) dns_reply(r);
+			recvfrom(gDns, gDnsBuf, sizeof(gDnsBuf), 0);
+		} break;
+		default: break;
+		}
+		return;
+	}
+
+	if (sock == gHttp) {
+		switch (u8Msg) {
+		case SOCKET_MSG_BIND: {
+			tstrSocketBindMsg *m=(tstrSocketBindMsg*)pvMsg;
+			if (m && m->status==0) listen(gHttp, 3);
+		} break;
+		case SOCKET_MSG_LISTEN:
+			break;
+		case SOCKET_MSG_ACCEPT: {
+			tstrSocketAcceptMsg *a=(tstrSocketAcceptMsg*)pvMsg;
+			if (a && a->sock>=0) {
+				cli_t *c;
+				/* the WINC reused this id: any slot still holding it is dead */
+				portal_forget_sock(a->sock);
+				esphome_forget_sock(a->sock);
+				c=cli_alloc(a->sock);
+				if (c) recv(c->s, c->buf, sizeof(c->buf)-1, 20000);
+				else   close(a->sock);
+			}
+		} break;
+		default: break;
+		}
+		return;
+	}
+
+	/* client sockets */
+	{
+		cli_t *c=cli_find(sock);
+		if (!c) return;
+		c->last = gNow;
+		switch (u8Msg) {
+		case SOCKET_MSG_RECV: {
+			tstrSocketRecvMsg *r=(tstrSocketRecvMsg*)pvMsg;
+			int n, he, bodyhave;
+			static const char OTAOK[]="HTTP/1.0 200 OK\r\nConnection:close\r\n\r\nOTA OK";
+			if (!r || r->s16BufferSize<=0) { close(c->s); cli_free(c); break; }
+			n = r->s16BufferSize;
+
+			if (c->mode==1) {                     /* OTA streaming: recv into buf[0] */
+				ota_feed((const uint8_t*)c->buf, (uint32_t)n);
+				c->ota_written += (uint32_t)n;
+				if (c->ota_written >= c->ota_total) {
+					c->reboot_after = ota_finalize();
+					memcpy(c->buf, OTAOK, sizeof(OTAOK)-1); c->sending=1;
+					send(c->s, c->buf, sizeof(OTAOK)-1, 0);
+				} else {
+					recv(c->s, c->buf, sizeof(c->buf)-1, 20000);
+				}
+				break;
+			}
+
+			c->blen += n;
+			he = find_hdr_end(c->buf, c->blen);
+			if (he>=0 && !strncmp(c->buf, "POST /ota", 9)) {   /* switch to streaming */
+				int cl = hdr_int(c->buf, he, "Content-Length"); if (cl<0) cl=0;
+				ota_begin((uint32_t)cl);
+				c->mode=1; c->ota_total=(uint32_t)cl; c->ota_written=0;
+				bodyhave = c->blen - he;
+				if (bodyhave>0){ ota_feed((const uint8_t*)(c->buf+he),(uint32_t)bodyhave); c->ota_written=(uint32_t)bodyhave; }
+				if (c->ota_written >= c->ota_total) {
+					c->reboot_after = ota_finalize();
+					memcpy(c->buf, OTAOK, sizeof(OTAOK)-1); c->sending=1;
+					send(c->s, c->buf, sizeof(OTAOK)-1, 0);
+				} else {
+					recv(c->s, c->buf, sizeof(c->buf)-1, 20000);
+				}
+				break;
+			}
+
+			if (request_complete(c)) handle_request(c);
+			else if (c->blen < (int)sizeof(c->buf)-1)
+				recv(c->s, c->buf+c->blen, (uint16)(sizeof(c->buf)-1-c->blen), 20000);
+			else handle_request(c);   /* buffer full: serve what we have */
+		} break;
+		case SOCKET_MSG_SEND: {
+			if (c->txsent < c->txtotal) {          /* more page chunks to send */
+				int rem = c->txtotal - c->txsent;
+				int chunk = rem > TX_CHUNK ? TX_CHUNK : rem;
+				send(c->s, c->buf + c->txsent, (uint16)chunk, 0);
+				c->txsent += chunk;
+				break;
+			}
+			{ uint8_t rb = c->reboot_after, rs = c->rescan_after;
+			  close(c->s); cli_free(c);
+			  if (rb) { mb_log("reboot after action"); reboot(); }
+			  else if (rs) g_rescan = 1; }
+		} break;
+		default: break;
+		}
+	}
+}
+
+/* ---------- lifecycle ---------- */
+void portal_start(uint8_t ap_mode, uint32_t own_ip_le)
+{
+	struct sockaddr_in a;
+	int i;
+	gAp = ap_mode;
+	gIp[0]=own_ip_le&0xff; gIp[1]=(own_ip_le>>8)&0xff; gIp[2]=(own_ip_le>>16)&0xff; gIp[3]=(own_ip_le>>24)&0xff;
+	for (i=0;i<NCLI;i++) gCli[i].used=0;
+
+	memset(&a,0,sizeof(a));
+	a.sin_family=AF_INET; a.sin_addr.s_addr=0;
+
+	gHttp = socket(AF_INET, SOCK_STREAM, 0);
+	if (gHttp >= 0) { a.sin_port=_htons(80); bind(gHttp,(struct sockaddr*)&a,sizeof(a)); }
+
+	if (ap_mode) {
+		gDns = socket(AF_INET, SOCK_DGRAM, 0);
+		if (gDns >= 0) { a.sin_port=_htons(53); bind(gDns,(struct sockaddr*)&a,sizeof(a)); }
+	} else {
+		gDns = -1;
+	}
+	mb_log(ap_mode ? "portal: AP config up" : "portal: STA status up");
+}
+
+void portal_stop(void)
+{
+	int i;
+	for (i=0;i<NCLI;i++) if (gCli[i].used){ close(gCli[i].s); gCli[i].used=0; }
+	if (gHttp>=0){ close(gHttp); gHttp=-1; }
+	if (gDns >=0){ close(gDns);  gDns =-1; }
+}

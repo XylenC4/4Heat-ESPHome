@@ -1,0 +1,53 @@
+/* Serial link to the stove controller board.
+   Same link as the original module: SERCOM4 USART, PB10 = TX, PB11 = RX,
+   9600 baud 8N1, half duplex. Every frame is 20 bytes:
+     0x08, letter, 5-digit id, 12-char value, 0x0D   (all ASCII)
+   Queries (value all '0'): A = read/write datapoint, I = read-only datapoint,
+   C = board identity. The board answers with the next letter (B / J / D).
+   Sending B or J frames WRITES to the stove (J30253..1 switches it on): the
+   link sends them only on request (stove_link_write), never on its own.
+
+   Operation: identify the board (C10000 -> D10000 <identity>), then
+   - remembered set for this board: poll it round-robin;
+   - otherwise discover: query every id of the scan ranges once (read-only:
+     A20000-21999, I20000-21999, I30000-30999, I40000-40999, I50000-50999) and
+     store the ids that answer, with the board identity (stove.c).
+   The identity is re-checked every 10 minutes and whenever the stove comes back
+   after not answering; if it is unknown (board does not answer C10000), a set of
+   which fewer than half answer for 3 rounds also triggers rediscovery. */
+#ifndef STOVE_LINK_H
+#define STOVE_LINK_H
+#include <stdint.h>
+
+enum { LINK_WAIT, LINK_IDENT, LINK_SCAN, LINK_POLL };
+
+extern uint8_t  g_link_state;      /* LINK_* */
+extern uint8_t  g_link_present;    /* stove answered in the last round/scan */
+extern uint16_t g_disc_done, g_disc_total, g_disc_hits;
+extern uint8_t  g_disc_truncated;  /* more answering ids than DP_MAX */
+extern uint32_t g_link_rx_frames, g_link_tx_frames;
+extern uint16_t g_link_writes_ok, g_link_writes_failed;
+
+/* protocol-level commands (J letter, value 1), same on every board that has them */
+#define STOVE_CMD_ON       30253u
+#define STOVE_CMD_OFF      30254u
+#define STOVE_CMD_UNBLOCK  30255u
+
+void stove_link_init(void);
+void stove_link_tick(uint32_t ms);
+void stove_link_rescan(void);      /* forget nothing yet; rediscover now */
+
+/* Queue a write; it goes out between queries, is retried 3x and the board's
+   echo updates the value. Allowed: 'B' + a discovered read/write parameter
+   (0..999999999), or 'J' + STOVE_CMD_* with value 1. Returns 0 or -1 (refused). */
+int  stove_link_write(char letter, uint32_t id, uint32_t value);
+
+#ifdef STOVE_SIM
+/* test build only: the UART is replaced by a simulated board.
+   Body forms: "OFF" (board silent), "ON", "IDENT <12 chars>" or "IDENT -"
+   (no identity answer), "ALL" (answers every id), or a JSON-ish list of
+   18-char "Lnnnnnvvvvvvvvvvvv" tokens = the datapoints the board has (B/J). */
+int stove_sim_config(const char *body, int len);
+#endif
+
+#endif
