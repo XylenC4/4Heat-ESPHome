@@ -37,25 +37,43 @@ local, cloud-free setup experience, over-the-air updates, and a native
   stove is hardcoded. The board is identified first; on a board seen for the
   first time every ID in A20000–21999 and I20000–21999 / 30000–30999 /
   40000–40999 / 50000–50999 is queried once (about 11 minutes) and every ID that answers
-  becomes an ESPHome sensor (named by its ID, e.g. `J30006`, raw value). The set
+  becomes a Home Assistant entity (see *Known datapoints* below). The set
   is remembered in flash with the board identity, so after a power cycle it is
   polled straight away (values unknown until the stove answers). A different
   board (new identity, or most stored IDs no longer answering) is rediscovered
   and replaces the set; Home Assistant is disconnected so it re-reads the
   entity list. A silent stove only marks the values unknown.
+- **Known datapoints** (`app/dpinfo.c`) — IDs the table knows get a name,
+  unit and type, and only take effect if the stove actually answers them:
+  - sensors with units: exhaust / room / boiler / puffer temperature (°C),
+    water pressure, fan speeds, hours until service, …
+  - text sensors: **State** (Off, Ignition, Running, Modulation, Standby, …),
+    **Error** ("No error", "Ignition failed", …), water pump / auger on/off;
+    a code without text shows as e.g. "Code 35";
+  - selects: **Power level** (P1–P6, Auto) and **Room fan level** (1–6, Auto);
+  - numbers: **Room temperature setpoint** (5–35 °C), **Boiler target
+    temperature** (30–90 °C).
+
+  Unknown IDs keep their raw name (e.g. `J30015`, raw value) and are
+  **disabled by default**; enable the ones you want in Home Assistant. Unknown
+  read/write parameters (`B…`) also get a raw number control ("B20801 set",
+  0–999999), disabled by default and in the Configuration section.
+  `B20182` (the controller's service password, on boards that report it) is
+  published as "Service password", disabled by default. The meanings come from
+  documentation of other boards and are not yet confirmed on every stove.
 - **Stove controls** in Home Assistant:
+  - a **Stove** thermostat (when the stove reports state + setpoint): Off/Heat
+    turns the stove off/on, the target temperature writes the room setpoint,
+    the current temperature is the room sensor, and the action shows heating,
+    idle, or fans running while extinguishing;
   - buttons **Power on**, **Power off** and **Unblock** (commands `J30253`,
     `J30254`, `J30255` with value 1);
-  - one number control per discovered read/write parameter (`B…`, e.g.
-    "B20493 set"), **disabled by default** and in the Configuration section,
-    since some parameters are technical settings: enable only the ones you want.
-  - `B20182` (the controller's service password, on boards that report it) is
-    published as a sensor too, but disabled by default.
+  - the selects and numbers above.
 
   Writes go out between polls (immediately, even during a discovery), are
   retried 3 times, and the board's echo updates the value. Only discovered `B`
-  parameters (0–999999) and those three commands are accepted; anything else
-  is refused and the control snaps back.
+  parameters (within the control's range) and those three commands are
+  accepted; anything else is refused and the control snaps back.
 - **Status page** shows the link state and has a *Rediscover stove datapoints*
   button; `GET /stove.txt` lists the link state (incl. confirmed/failed writes) and
   every raw value.
@@ -65,7 +83,7 @@ local, cloud-free setup experience, over-the-air updates, and a native
   |-------|---------|
   | blue  | on = connected to Wi-Fi, fast blink = connecting, slow blink = setup hotspot |
   | green | on = Home Assistant connected |
-  | red   | on = stove not answering (also before the first discovery) |
+  | red   | on = stove not answering (also before the first discovery), blink = stove reports an error, safety stop or block |
 
   Brightness is set with the **LED brightness** slider in Home Assistant
   (Configuration section, 0–100 %, 0 = all off). It is hardware PWM, so there is no

@@ -6,11 +6,14 @@
    Connections are accepted only once the stove's datapoints are known (a set
    remembered in flash counts), so Home Assistant never links a partial device.
 
-   Entities: Power on / Power off / Unblock buttons, an LED brightness slider, one
-   sensor per stove datapoint learned at runtime (stove.c), and one number
-   control per read/write (B) datapoint -- disabled by default in Home Assistant,
-   since some B parameters are technical settings. When the learned set changes,
-   all API clients are dropped so Home Assistant re-reads the entity list. */
+   Entities: Power on / Power off / Unblock buttons, an LED brightness slider, a
+   "Stove" thermostat (when the stove has state + setpoint datapoints), and one
+   entity per stove datapoint learned at runtime (stove.c). Known IDs (dpinfo.c)
+   get a name, unit and type: sensor, text sensor (state/error texts), select
+   (power level) or number (setpoints). Unknown IDs keep their raw name and are
+   disabled by default; unknown read/write (B) datapoints also get a raw number
+   control, disabled by default. When the learned set changes, all API clients
+   are dropped so Home Assistant re-reads the entity list. */
 #include <string.h>
 #include "socket/include/socket.h"
 #include "driver/include/m2m_types.h"
@@ -22,6 +25,7 @@
 #include "esphome_api.h"
 #include "stove_link.h"
 #include "led.h"
+#include "dpinfo.h"
 
 /* ---- message type IDs ---- */
 #define MT_HELLO_REQ      1
@@ -36,12 +40,20 @@
 #define MT_DEVINFO_RESP   10
 #define MT_LIST_REQ       11
 #define MT_LIST_SENSOR    16
+#define MT_LIST_TEXT      18
 #define MT_LIST_DONE      19
 #define MT_SUBSCRIBE      20
 #define MT_STATE_SENSOR   25
+#define MT_STATE_TEXT     27
+#define MT_LIST_CLIMATE   46
+#define MT_STATE_CLIMATE  47
+#define MT_CLIMATE_CMD    48
 #define MT_LIST_NUMBER    49
 #define MT_STATE_NUMBER   50
 #define MT_NUMBER_CMD     51
+#define MT_LIST_SELECT    52
+#define MT_STATE_SELECT   53
+#define MT_SELECT_CMD     54
 #define MT_LIST_BUTTON    61
 #define MT_BUTTON_CMD     62
 
@@ -49,32 +61,73 @@
 #define API_VER_MINOR 10
 
 /* firmware version, shown on Home Assistant's device page (DeviceInfo) */
-#define FW_VERSION     "1.5.0"
+#define FW_VERSION     "1.6.0"
 
 #define KEY_BTN_ON     9u      /* datapoint keys have a letter in bits 24..31 */
 #define KEY_BTN_OFF    10u
 #define KEY_BTN_UNBLOCK 11u
 #define KEY_LED_BRIGHTNESS 12u
-#define KEY_NUMBER_BIT 0x80000000u   /* number control = datapoint key | bit 31 */
+#define KEY_CLIMATE    13u
+#define KEY_NUMBER_BIT 0x80000000u   /* control (number/select) = datapoint key | bit 31 */
 #define SC_MEASUREMENT 1
 #define EC_CONFIG      1
+#define EC_DIAGNOSTIC  2
 #define NUMBER_MODE_BOX 1
+#define NUMBER_MODE_SLIDER 2
+#define CLIMATE_OFF    0
+#define CLIMATE_HEAT   3
+#define ACTION_OFF     0
+#define ACTION_HEATING 3
+#define ACTION_IDLE    4
+#define ACTION_FAN     6
 #define NBTN           3
-/* B20182 holds the controller's service (technician) password on boards that
-   have it: still published, but disabled by default in Home Assistant */
-#define KEY_SERVICE_PASSWORD DP_KEY('B', 20182)
 #define NUMBER_MAX     999999.0f
 
-/* entity index: 0..2 buttons, 3 LED brightness, then one sensor per datapoint,
-   then one number per B datapoint */
+/* entity index: 0..2 buttons, 3 LED brightness, 4 thermostat (only listed when
+   the stove has state + setpoint), then one entity per datapoint (sensor, text
+   sensor, select or number, by dpinfo.c), then a raw number control for every
+   B datapoint the table does not turn into a control. */
 #define IDX_LED     NBTN
-#define IDX_SENSOR0 (NBTN + 1)
-#define NUMBER_MODE_SLIDER 2
-static uint8_t gLedPush;          /* brightness changed: push its state */
-static int n_numbers(void){ int j, n = 0; for (j=0;j<(int)g_dp_count;j++) if (DP_LETTER(g_dp[j].key)=='B') n++; return n; }
-static int nent(void) { return IDX_SENSOR0 + (int)g_dp_count + n_numbers(); }
-/* datapoint index of the k-th B datapoint */
-static int nth_number(int k){ int j; for (j=0;j<(int)g_dp_count;j++) if (DP_LETTER(g_dp[j].key)=='B' && k-- == 0) return j; return -1; }
+#define IDX_CLIMATE (NBTN + 1)
+#define IDX_DP0     (NBTN + 2)
+static uint8_t gLedPush, gClimPush;   /* push these states on the next tick */
+
+static const dpinfo_t *dp_info(int j){ return dpinfo_find(DP_ID(g_dp[j].key)); }
+/* B datapoint the table knows as a select or number */
+static int is_control(int j){
+	const dpinfo_t *i = dp_info(j);
+	return DP_LETTER(g_dp[j].key) == 'B' && i && (i->kind == DPK_SELECT || i->kind == DPK_NUMBER);
+}
+/* the datapoint's own entity: DPK_SENSOR, DPK_TEXT, DPK_SELECT or DPK_NUMBER */
+static int prim_kind(int j){
+	const dpinfo_t *i = dp_info(j);
+	if (is_control(j)) return i->kind;
+	if (i && (i->kind == DPK_TEXT || i->kind == DPK_SELECT)) return DPK_TEXT;
+	return DPK_SENSOR;
+}
+static int has_raw_number(int j){ return DP_LETTER(g_dp[j].key) == 'B' && !is_control(j); }
+static int n_raw(void){ int j, n = 0; for (j=0;j<(int)g_dp_count;j++) if (has_raw_number(j)) n++; return n; }
+static int nent(void) { return IDX_DP0 + (int)g_dp_count + n_raw(); }
+static int nth_raw(int k){ int j; for (j=0;j<(int)g_dp_count;j++) if (has_raw_number(j) && k-- == 0) return j; return -1; }
+static float dp_float(int j){
+	const dpinfo_t *i = dp_info(j);
+	return (i && (i->flags & DPF_CENTI)) ? (float)g_dp[j].val / 100.0f : (float)g_dp[j].val;
+}
+
+/* thermostat: state + setpoint required, room temperature optional */
+static int clim_state(void){ return stove_find(DP_KEY('J', DPID_STATE)); }
+static int clim_sp(void){ int j = stove_find(DP_KEY('B', DPID_SETPOINT)); return j >= 0 ? j : stove_find(DP_KEY('B', DPID_SETPOINT2)); }
+static int clim_room(void){ int j = stove_find(DP_KEY('J', DPID_ROOM_TEMP)); return j >= 0 ? j : stove_find(DP_KEY('J', DPID_ROOM_TEMP2)); }
+static int clim_avail(void){ return clim_state() >= 0 && clim_sp() >= 0; }
+static int clim_uses(int j){ return j == clim_state() || j == clim_sp() || j == clim_room(); }
+/* stove state code -> thermostat mode (what the stove is heading for) and action */
+static uint32_t st_mode(uint32_t s){ return (s == 0 || s == 7 || s == 8 || s == 9) ? CLIMATE_OFF : CLIMATE_HEAT; }
+static uint32_t st_action(uint32_t s){
+	if (s == 0 || s == 8 || s == 9) return ACTION_OFF;
+	if (s == 7) return ACTION_FAN;       /* extinguishing: fans still running */
+	if (s == 1 || s == 11) return ACTION_IDLE;
+	return ACTION_HEATING;
+}
 
 /* ---- clients ---- */
 #define NAPI    2
@@ -172,6 +225,56 @@ static void send_devinfo(apicli_t *c){
 	enq(c, MT_DEVINFO_RESP, gScratch, p.len);
 }
 
+static void put_category(pbuf *p, uint32_t field, const dpinfo_t *i){
+	if (!i) return;
+	if (i->flags & DPF_DIAG) pb_varint_field(p, field, EC_DIAGNOSTIC);
+	else if (i->flags & DPF_CONFIG) pb_varint_field(p, field, EC_CONFIG);
+}
+static const char *dev_class(const dpinfo_t *i){
+	return !i ? 0 : (i->flags & DPF_TEMP) ? "temperature" : (i->flags & DPF_PRESSURE) ? "pressure" : 0;
+}
+
+static void list_dp(apicli_t *c, pbuf *p, int j){
+	const dpinfo_t *i = dp_info(j);
+	uint32_t key = g_dp[j].key;
+	int k = prim_kind(j), off = i ? (i->flags & DPF_DISABLED) != 0 : 1;   /* unknown IDs: disabled */
+	char oid[12], name[12];
+	dp_label(oid, key, 1); dp_label(name, key, 0);
+	pb_string(p, 1, i ? i->oid : oid);
+	pb_fixed32(p, 2, (k == DPK_SELECT || k == DPK_NUMBER) ? key | KEY_NUMBER_BIT : key);
+	pb_string(p, 3, i ? i->name : name);
+	if (i) pb_opt_string(p, 5, i->icon);
+	if (k == DPK_SENSOR) {
+		if (i) pb_opt_string(p, 6, i->unit);
+		if (i && (i->flags & DPF_CENTI)) pb_varint_field(p, 7, 1);   /* 1 decimal */
+		pb_opt_string(p, 9, dev_class(i));
+		pb_varint_field(p, 10, SC_MEASUREMENT);
+		pb_opt_bool(p, 12, off);
+		put_category(p, 13, i);
+		enq(c, MT_LIST_SENSOR, gScratch, p->len);
+	} else if (k == DPK_TEXT) {
+		pb_opt_bool(p, 6, off);
+		put_category(p, 7, i);
+		enq(c, MT_LIST_TEXT, gScratch, p->len);
+	} else if (k == DPK_SELECT) {
+		uint8_t v;
+		for (v = 0; v < i->nopts; v++) if (i->opts[v]) pb_string(p, 6, i->opts[v]);
+		pb_opt_bool(p, 7, off);
+		put_category(p, 8, i);
+		enq(c, MT_LIST_SELECT, gScratch, p->len);
+	} else {                                          /* DPK_NUMBER */
+		pb_opt_float(p, 6, (float)i->min);
+		pb_float(p, 7, (float)i->max);
+		pb_float(p, 8, 1.0f);
+		pb_opt_bool(p, 9, off);
+		put_category(p, 10, i);
+		pb_opt_string(p, 11, i->unit);
+		pb_varint_field(p, 12, NUMBER_MODE_BOX);
+		pb_opt_string(p, 13, dev_class(i));
+		enq(c, MT_LIST_NUMBER, gScratch, p->len);
+	}
+}
+
 static void send_list_idx(apicli_t *c, int idx){
 	static const char *const btn_oid[NBTN]  = { "power_on", "power_off", "unblock" };
 	static const char *const btn_name[NBTN] = { "Power on", "Power off", "Unblock" };
@@ -195,9 +298,27 @@ static void send_list_idx(apicli_t *c, int idx){
 		pb_string(&p, 11, "%");
 		pb_varint_field(&p, 12, NUMBER_MODE_SLIDER);
 		enq(c, MT_LIST_NUMBER, gScratch, p.len);
-	} else if (idx >= IDX_SENSOR0 + (int)g_dp_count) { /* parameter control (number) */
+	} else if (idx == IDX_CLIMATE) {                  /* thermostat */
+		const dpinfo_t *i;
+		int sp = clim_sp();
+		if (!clim_avail()) return;
+		i = dp_info(sp);
+		pb_string(&p, 1, "stove");
+		pb_fixed32(&p, 2, KEY_CLIMATE);
+		pb_string(&p, 3, "Stove");
+		pb_opt_bool(&p, 5, clim_room() >= 0);         /* supports_current_temperature */
+		pb_varint_field(&p, 7, CLIMATE_OFF);          /* supported_modes */
+		pb_varint_field(&p, 7, CLIMATE_HEAT);
+		pb_float(&p, 8, (float)(i ? i->min : 5));
+		pb_float(&p, 9, (float)(i ? i->max : 35));
+		pb_float(&p, 10, 1.0f);
+		pb_varint_field(&p, 12, 1);                   /* supports_action */
+		pb_string(&p, 19, "mdi:fireplace");
+		pb_float(&p, 21, (dp_info(clim_room()) && (dp_info(clim_room())->flags & DPF_CENTI)) ? 0.1f : 1.0f);
+		enq(c, MT_LIST_CLIMATE, gScratch, p.len);
+	} else if (idx >= IDX_DP0 + (int)g_dp_count) {    /* raw parameter control (number) */
 		char oid[16], name[16];
-		int j = nth_number(idx - IDX_SENSOR0 - (int)g_dp_count);
+		int j = nth_raw(idx - IDX_DP0 - (int)g_dp_count);
 		uint32_t key;
 		if (j < 0) return;
 		key = g_dp[j].key;
@@ -213,26 +334,29 @@ static void send_list_idx(apicli_t *c, int idx){
 		pb_varint_field(&p, 10, EC_CONFIG);
 		pb_varint_field(&p, 12, NUMBER_MODE_BOX);
 		enq(c, MT_LIST_NUMBER, gScratch, p.len);
-	} else {                                          /* stove datapoint sensor */
-		char oid[12], name[12];
-		uint32_t key = g_dp[idx-IDX_SENSOR0].key;
-		dp_label(oid, key, 1); dp_label(name, key, 0);
-		pb_string(&p, 1, oid);
-		pb_fixed32(&p, 2, key);
-		pb_string(&p, 3, name);
-		pb_varint_field(&p, 10, SC_MEASUREMENT);
-		if (key == KEY_SERVICE_PASSWORD) pb_varint_field(&p, 12, 1);   /* disabled_by_default */
-		enq(c, MT_LIST_SENSOR, gScratch, p.len);
-	}
+	} else list_dp(c, &p, idx - IDX_DP0);
 }
 
-static void send_number_state(apicli_t *c, int j){
+static void send_raw_number_state(apicli_t *c, int j){
 	pbuf p; dp_t *d = &g_dp[j];
 	pb_init(&p, gScratch, sizeof(gScratch));
 	pb_fixed32(&p, 1, d->key | KEY_NUMBER_BIT);
 	if (d->valid) pb_opt_float(&p, 2, (float)d->val);
 	else          pb_varint_field(&p, 3, 1);
 	enq(c, MT_STATE_NUMBER, gScratch, p.len);
+}
+
+static void send_climate_state(apicli_t *c){
+	pbuf p; int st = clim_state(), sp = clim_sp(), rt = clim_room();
+	if (!clim_avail()) return;
+	pb_init(&p, gScratch, sizeof(gScratch));
+	pb_fixed32(&p, 1, KEY_CLIMATE);
+	if (!g_dp[st].valid) { pb_varint_field(&p, 17, 1); enq(c, MT_STATE_CLIMATE, gScratch, p.len); return; }
+	pb_opt_varint(&p, 2, st_mode(g_dp[st].val));
+	if (rt >= 0 && g_dp[rt].valid) pb_opt_float(&p, 3, dp_float(rt));
+	if (g_dp[sp].valid) pb_opt_float(&p, 4, (float)g_dp[sp].val);
+	pb_opt_varint(&p, 8, st_action(g_dp[st].val));
+	enq(c, MT_STATE_CLIMATE, gScratch, p.len);
 }
 
 static void send_state_idx(apicli_t *c, int idx){
@@ -243,19 +367,43 @@ static void send_state_idx(apicli_t *c, int idx){
 		enq(c, MT_STATE_NUMBER, gScratch, p.len);
 		return;
 	}
-	if (idx < IDX_SENSOR0) return;                   /* buttons have no state */
-	if (idx >= IDX_SENSOR0 + (int)g_dp_count) {      /* number control */
-		int j = nth_number(idx - IDX_SENSOR0 - (int)g_dp_count);
-		if (j >= 0) send_number_state(c, j);
+	if (idx == IDX_CLIMATE) { send_climate_state(c); return; }
+	if (idx < IDX_DP0) return;                       /* buttons have no state */
+	if (idx >= IDX_DP0 + (int)g_dp_count) {          /* raw number control */
+		int j = nth_raw(idx - IDX_DP0 - (int)g_dp_count);
+		if (j >= 0) send_raw_number_state(c, j);
 		return;
 	}
 	{
-		dp_t *d = &g_dp[idx-IDX_SENSOR0];
-		pb_fixed32(&p, 1, d->key);
-		if (d->valid) pb_opt_float(&p, 2, (float)d->val);
-		else          pb_varint_field(&p, 3, 1);       /* missing_state: not received yet */
-		enq(c, MT_STATE_SENSOR, gScratch, p.len);
+		int j = idx - IDX_DP0, k = prim_kind(j);
+		dp_t *d = &g_dp[j];
+		if (k == DPK_SENSOR || k == DPK_NUMBER) {
+			pb_fixed32(&p, 1, k == DPK_NUMBER ? d->key | KEY_NUMBER_BIT : d->key);
+			if (d->valid) pb_opt_float(&p, 2, dp_float(j));
+			else          pb_varint_field(&p, 3, 1);   /* missing_state: not received yet */
+			enq(c, k == DPK_NUMBER ? MT_STATE_NUMBER : MT_STATE_SENSOR, gScratch, p.len);
+		} else {                                      /* text sensor / select */
+			const char *t = d->valid ? dpinfo_text(dp_info(j), d->val) : 0;
+			char code[16];
+			pb_fixed32(&p, 1, k == DPK_SELECT ? d->key | KEY_NUMBER_BIT : d->key);
+			if (!t && d->valid && k == DPK_TEXT) {    /* code without text: "Code 35" */
+				uint32_t v = d->val; int n = 5, q = 0; char r[10];
+				memcpy(code, "Code ", 5);
+				do { r[q++] = (char)('0' + v % 10u); v /= 10u; } while (v);
+				while (q) code[n++] = r[--q];
+				code[n] = 0; t = code;
+			}
+			if (t) pb_string(&p, 2, t);
+			else   pb_varint_field(&p, 3, 1);
+			enq(c, k == DPK_SELECT ? MT_STATE_SELECT : MT_STATE_TEXT, gScratch, p.len);
+		}
 	}
+}
+
+/* all states of datapoint j: its entity, its raw number, the thermostat */
+static void send_dp_states(apicli_t *c, int j){
+	send_state_idx(c, IDX_DP0 + j);
+	if (has_raw_number(j) && room(c)) send_raw_number_state(c, j);
 }
 
 /* queue as much of a pending entity list / state dump as fits */
@@ -270,39 +418,77 @@ static void pump(apicli_t *c){
 	}
 }
 
-/* key (field 1, fixed32) and float state (field 2) of a command request */
-static void cmd_fields(const uint8_t *p, uint32_t n, uint32_t *key, float *val){
+/* decoded command request: 32-bit and varint fields by number, field 2 as string */
+#define CMD_NF 25
+typedef struct { uint32_t v[CMD_NF]; const uint8_t *str; uint32_t slen; } cmd_t;
+static void cmd_decode(const uint8_t *p, uint32_t n, cmd_t *m){
 	uint32_t i = 0;
-	*key = 0; *val = 0.0f;
+	memset(m, 0, sizeof(*m));
 	while (i < n) {
-		uint8_t tag = p[i++];
-		if ((tag & 7) == 5 && i + 4 <= n) {           /* 32-bit */
+		uint32_t tag = 0, sh = 0, f;
+		while (i < n) { uint8_t b = p[i++]; tag |= (uint32_t)(b & 0x7f) << sh; sh += 7; if (!(b & 0x80)) break; }
+		f = tag >> 3;
+		if ((tag & 7) == 5 && i + 4 <= n) {               /* 32-bit */
 			uint32_t u = (uint32_t)p[i] | (uint32_t)p[i+1] << 8 | (uint32_t)p[i+2] << 16 | (uint32_t)p[i+3] << 24;
-			if ((tag >> 3) == 1) *key = u;
-			else if ((tag >> 3) == 2) { union { uint32_t u; float f; } x; x.u = u; *val = x.f; }
+			if (f < CMD_NF) m->v[f] = u;
 			i += 4;
-		} else if ((tag & 7) == 0) {                   /* varint (device_id): skip */
-			while (i < n && (p[i++] & 0x80)) { }
+		} else if ((tag & 7) == 0) {                      /* varint */
+			uint32_t u = 0; sh = 0;
+			while (i < n) { uint8_t b = p[i++]; u |= (uint32_t)(b & 0x7f) << sh; sh += 7; if (!(b & 0x80)) break; }
+			if (f < CMD_NF) m->v[f] = u;
+		} else if ((tag & 7) == 2) {                      /* length-delimited */
+			uint32_t len = 0; sh = 0;
+			while (i < n) { uint8_t b = p[i++]; len |= (uint32_t)(b & 0x7f) << sh; sh += 7; if (!(b & 0x80)) break; }
+			if (len > n - i) return;
+			if (f == 2) { m->str = p + i; m->slen = len; }
+			i += len;
 		} else return;
 	}
 }
+static float u2f(uint32_t u){ union { uint32_t u; float f; } x; x.u = u; return x.f; }
+
+/* write a B parameter if it is in range; otherwise make the control snap back */
+static void write_param(int j, float v){
+	const dpinfo_t *i = dp_info(j);
+	float lo = 0.0f, hi = NUMBER_MAX;
+	if (is_control(j) && i->kind == DPK_NUMBER) { lo = (float)i->min; hi = (float)i->max; }
+	if (v >= lo && v <= hi && stove_link_write('B', DP_ID(g_dp[j].key), (uint32_t)(v + 0.5f)) == 0)
+		mb_log("esphome: parameter write queued");
+	else g_dp[j].dirty = 1;
+}
 
 static void handle_command(uint32_t type, const uint8_t *payload, uint32_t plen){
-	uint32_t key; float v;
-	cmd_fields(payload, plen, &key, &v);
+	cmd_t m; uint32_t key; int j;
+	cmd_decode(payload, plen, &m);
+	key = m.v[1];
 	if (type == MT_BUTTON_CMD) {
 		uint32_t id = key == KEY_BTN_ON ? STOVE_CMD_ON : key == KEY_BTN_OFF ? STOVE_CMD_OFF :
 		              key == KEY_BTN_UNBLOCK ? STOVE_CMD_UNBLOCK : 0;
 		if (id) { stove_link_write('J', id, 1); mb_log("esphome: stove command"); }
-	} else if (key == KEY_LED_BRIGHTNESS) {
+	} else if (type == MT_CLIMATE_CMD) {
+		if (key != KEY_CLIMATE || !clim_avail()) return;
+		if (m.v[2]) {                                 /* has_mode */
+			if (m.v[3] == CLIMATE_HEAT) stove_link_write('J', STOVE_CMD_ON, 1);
+			else if (m.v[3] == CLIMATE_OFF) stove_link_write('J', STOVE_CMD_OFF, 1);
+			mb_log("esphome: thermostat mode");
+		}
+		if (m.v[4]) write_param(clim_sp(), u2f(m.v[5]));   /* has_target_temperature */
+		gClimPush = 1;                                /* confirm, or snap back */
+	} else if (key == KEY_LED_BRIGHTNESS && type == MT_NUMBER_CMD) {
+		float v = u2f(m.v[2]);
 		if (v >= 0.0f && v <= 100.0f) led_set_brightness((uint8_t)(v + 0.5f));
 		gLedPush = 1;                                 /* confirm (or snap back) in HA */
-	} else if ((key & KEY_NUMBER_BIT) && DP_LETTER(key & ~KEY_NUMBER_BIT) == 'B') {
-		int j = stove_find(key & ~KEY_NUMBER_BIT);
-		if (j < 0) return;
-		if (v >= 0.0f && v <= NUMBER_MAX && stove_link_write('B', DP_ID(g_dp[j].key), (uint32_t)(v + 0.5f)) == 0)
-			mb_log("esphome: parameter write queued");
-		else g_dp[j].dirty = 1;                       /* refused: control snaps back */
+	} else if ((key & KEY_NUMBER_BIT) && DP_LETTER(key & ~KEY_NUMBER_BIT) == 'B' &&
+	           (j = stove_find(key & ~KEY_NUMBER_BIT)) >= 0) {
+		if (type == MT_NUMBER_CMD) write_param(j, u2f(m.v[2]));
+		else if (type == MT_SELECT_CMD && prim_kind(j) == DPK_SELECT) {
+			const dpinfo_t *i = dp_info(j);
+			uint8_t v;
+			for (v = 0; v < i->nopts; v++)
+				if (i->opts[v] && strlen(i->opts[v]) == m.slen && !memcmp(i->opts[v], m.str, m.slen)) break;
+			if (v < i->nopts) write_param(j, (float)v);
+			else g_dp[j].dirty = 1;
+		}
 	}
 }
 
@@ -317,7 +503,9 @@ static void handle_msg(apicli_t *c, uint32_t type, const uint8_t *payload, uint3
 	case MT_SUBSCRIBE:   c->subscribed = 1; c->state_pos = 0; break;
 	case MT_PING_REQ:    enq(c, MT_PING_RESP, gScratch, 0); break;
 	case MT_BUTTON_CMD:
-	case MT_NUMBER_CMD:  handle_command(type, payload, plen); break;
+	case MT_NUMBER_CMD:
+	case MT_SELECT_CMD:
+	case MT_CLIMATE_CMD: handle_command(type, payload, plen); break;
 	case MT_DISCONNECT_REQ:
 		/* Reply, then close from OUR side once it is sent. If the client closes
 		   first, the WINC frees the socket id early and can hand it to the next
@@ -470,14 +658,17 @@ void esphome_tick(uint32_t ms){
 		apicli_t *c=&gCli[i];
 		if (!c->used || !c->subscribed) continue;
 		if (gLedPush && c->list_pos < 0 && room(c)) send_state_idx(c, IDX_LED);
-		if (c->list_pos < 0 && c->state_pos < 0)
+		if (c->list_pos < 0 && c->state_pos < 0) {
+			int clim = gClimPush;
 			for (j=0;j<(int)g_dp_count && room(c);j++) if (g_dp[j].dirty) {
-				send_state_idx(c, IDX_SENSOR0 + j);
-				if (DP_LETTER(g_dp[j].key) == 'B' && room(c)) send_number_state(c, j);
+				send_dp_states(c, j);
+				if (clim_uses(j)) clim = 1;
 			}
+			if (clim && room(c)) send_climate_state(c);
+		}
 		pump(c);
 		flush(c);
 	}
 	for (j=0;j<(int)g_dp_count;j++) g_dp[j].dirty = 0;
-	gLedPush = 0;
+	gLedPush = 0; gClimPush = 0;
 }

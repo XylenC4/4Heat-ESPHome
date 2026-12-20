@@ -5,6 +5,8 @@
 #include "flash_map.h"
 #include "esphome_api.h"
 #include "stove_link.h"
+#include "stove.h"
+#include "dpinfo.h"
 
 #define PWM_PER     999u             /* 8 MHz / 1000 = 8 kHz, no visible flicker */
 #define LEDCFG_MAGIC 0x3144454Cu     /* "LED1" */
@@ -94,6 +96,15 @@ static void save(void)
 	mb_log("led: brightness saved");
 }
 
+/* stove reports an error code, or is in safety stop / blocked */
+static int stove_alarm(void)
+{
+	int e = stove_find(DP_KEY('J', DPID_ERROR)), s = stove_find(DP_KEY('J', DPID_STATE));
+	if (e >= 0 && g_dp[e].valid && g_dp[e].val != 0) return 1;
+	if (s >= 0 && g_dp[s].valid && (g_dp[s].val == 8 || g_dp[s].val == 9)) return 1;
+	return 0;
+}
+
 void led_tick(uint32_t ms)
 {
 	s_now = ms;
@@ -104,6 +115,6 @@ void led_tick(uint32_t ms)
 	default: put(BLUE, 0); break;
 	}
 	put(GREEN, esphome_clients() > 0);
-	put(RED, !g_link_present);
+	put(RED, !g_link_present ? 1 : stove_alarm() ? (ms / 500u) & 1u : 0);
 	if (s_save_pending && ms - s_changed_at >= SAVE_DELAY) { s_save_pending = 0; save(); }
 }

@@ -2,7 +2,8 @@
    All active-low. Driven by hardware PWM (TCC0/TCC1) for brightness.
      PA07 blue  Wi-Fi:  on = connected, fast blink = connecting, slow blink = setup hotspot
      PA06 green link:   on = Home Assistant connected
-     PA05 red   error:  on = stove not answering
+     PA05 red   error:  on = stove not answering, blink = stove reports an error
+                        (error code, safety stop or blocked)
    Brightness 0..100 % (0 = all dark), set from Home Assistant, kept in flash. */
 #ifndef LED_H
 #define LED_H

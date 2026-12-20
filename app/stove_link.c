@@ -32,7 +32,8 @@ static const range_t k_ranges[] = {
 };
 #else   /* simulator: same logic, short ranges so a discovery takes seconds */
 static const range_t k_ranges[] = {
-	{ 'A', 20180, 20184 }, { 'A', 20490, 20499 }, { 'I', 20490, 20499 },
+	{ 'A', 20180, 20184 }, { 'A', 20364, 20364 }, { 'A', 20490, 20499 },
+	{ 'A', 20575, 20575 }, { 'I', 20490, 20499 },
 	{ 'I', 30000, 30019 }, { 'I', 40000, 40009 }, { 'I', 50000, 50009 },
 };
 #endif
