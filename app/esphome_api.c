@@ -61,7 +61,7 @@
 #define API_VER_MINOR 10
 
 /* firmware version, shown on Home Assistant's device page (DeviceInfo) */
-#define FW_VERSION     "1.6.1"
+#define FW_VERSION     "1.6.2"
 
 #define KEY_BTN_ON     9u      /* datapoint keys have a letter in bits 24..31 */
 #define KEY_BTN_OFF    10u

@@ -80,9 +80,9 @@ local, cloud-free setup experience, over-the-air updates, and a native
   retried 3 times, and the board's echo updates the value. Only discovered `B`
   parameters (within the control's range) and those three commands are
   accepted; anything else is refused and the control snaps back.
-- **Status page** shows the link state and has a *Rediscover stove datapoints*
-  button; `GET /stove.txt` lists the link state (incl. confirmed/failed writes) and
-  every raw value.
+- **Status page** shows the link state, whether Home Assistant is connected, and
+  has a *Rediscover stove datapoints* button; `GET /stove.txt` lists the link state
+  (incl. confirmed/failed writes and `ha=` connected API clients) and every raw value.
 - **Status LEDs** (all three on the module):
 
   | LED   | Meaning |

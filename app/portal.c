@@ -239,7 +239,9 @@ static int page_status(char *b, int max)
 		n=sapp(b,n,max," datapoints remembered)");
 	}
 	n=sapp(b,n,max,"</p><p>Home Assistant (ESPHome API): ");
-	n=sapp(b,n,max,esphome_ready() ? "ready" : "waiting until the stove datapoints are discovered");
+	if (esphome_clients() > 0) { n=sapp(b,n,max,"connected ("); n=iapp(b,n,max,esphome_clients()); n=sapp(b,n,max,")"); }
+	else if (!esphome_ready()) n=sapp(b,n,max,"waiting until the stove datapoints are discovered");
+	else n=sapp(b,n,max,"ready, not connected");
 	n=sapp(b,n,max,"</p><form method='POST' action='/stove-rescan'><button>Rediscover stove datapoints</button></form>"
 	               "<p>Home Assistant: add the ESPHome integration by this IP.</p>"
 	               "<p><a href='/update'>Firmware update</a></p>");
@@ -264,6 +266,7 @@ static int page_stove_txt(char *b, int max)
 	n=sapp(b,n,max," rx=");      n=iapp(b,n,max,(int)g_link_rx_frames);
 	n=sapp(b,n,max," wr_ok=");   n=iapp(b,n,max,(int)g_link_writes_ok);
 	n=sapp(b,n,max," wr_fail="); n=iapp(b,n,max,(int)g_link_writes_failed);
+	n=sapp(b,n,max," ha="); n=iapp(b,n,max,esphome_clients());
 	n=sapp(b,n,max,"\n");
 	for (i=0; i<(int)g_dp_count && n < max-24; i++) {
 		char id[8];
