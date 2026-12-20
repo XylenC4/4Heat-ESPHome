@@ -61,7 +61,7 @@
 #define API_VER_MINOR 10
 
 /* firmware version, shown on Home Assistant's device page (DeviceInfo) */
-#define FW_VERSION     "1.6.0"
+#define FW_VERSION     "1.6.1"
 
 #define KEY_BTN_ON     9u      /* datapoint keys have a letter in bits 24..31 */
 #define KEY_BTN_OFF    10u
@@ -246,7 +246,7 @@ static void list_dp(apicli_t *c, pbuf *p, int j){
 	if (i) pb_opt_string(p, 5, i->icon);
 	if (k == DPK_SENSOR) {
 		if (i) pb_opt_string(p, 6, i->unit);
-		if (i && (i->flags & DPF_CENTI)) pb_varint_field(p, 7, 1);   /* 1 decimal */
+		if (i && (i->flags & DPF_CENTI)) pb_varint_field(p, 7, (i->flags & DPF_TEMP) ? 1 : 2);   /* decimals */
 		pb_opt_string(p, 9, dev_class(i));
 		pb_varint_field(p, 10, SC_MEASUREMENT);
 		pb_opt_bool(p, 12, off);
@@ -258,7 +258,7 @@ static void list_dp(apicli_t *c, pbuf *p, int j){
 		enq(c, MT_LIST_TEXT, gScratch, p->len);
 	} else if (k == DPK_SELECT) {
 		uint8_t v;
-		for (v = 0; v < i->nopts; v++) if (i->opts[v]) pb_string(p, 6, i->opts[v]);
+		for (v = 0; v < i->nopts; v++) pb_string(p, 6, i->opts[v].text);
 		pb_opt_bool(p, 7, off);
 		put_category(p, 8, i);
 		enq(c, MT_LIST_SELECT, gScratch, p->len);
@@ -482,11 +482,8 @@ static void handle_command(uint32_t type, const uint8_t *payload, uint32_t plen)
 	           (j = stove_find(key & ~KEY_NUMBER_BIT)) >= 0) {
 		if (type == MT_NUMBER_CMD) write_param(j, u2f(m.v[2]));
 		else if (type == MT_SELECT_CMD && prim_kind(j) == DPK_SELECT) {
-			const dpinfo_t *i = dp_info(j);
-			uint8_t v;
-			for (v = 0; v < i->nopts; v++)
-				if (i->opts[v] && strlen(i->opts[v]) == m.slen && !memcmp(i->opts[v], m.str, m.slen)) break;
-			if (v < i->nopts) write_param(j, (float)v);
+			int32_t v = dpinfo_code(dp_info(j), m.str, m.slen);
+			if (v >= 0) write_param(j, (float)v);
 			else g_dp[j].dirty = 1;
 		}
 	}

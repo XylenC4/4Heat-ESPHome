@@ -46,13 +46,19 @@ local, cloud-free setup experience, over-the-air updates, and a native
 - **Known datapoints** (`app/dpinfo.c`) — IDs the table knows get a name,
   unit and type, and only take effect if the stove actually answers them:
   - sensors with units: exhaust / room / boiler / puffer temperature (°C),
-    water pressure, fan speeds, hours until service, …
+    water pressure, fan speeds, hours until service, active setpoint, …
   - text sensors: **State** (Off, Ignition, Running, Modulation, Standby, …),
-    **Error** ("No error", "Ignition failed", …), water pump / auger on/off;
+    **Error** ("No error", "Ignition failed", "Door open", …), **Combustion
+    phase** (Off, Ignition, Power 1–5, Modulation, …), water pump / auger on/off;
     a code without text shows as e.g. "Code 35";
-  - selects: **Power level** (P1–P6, Auto) and **Room fan level** (1–6, Auto);
+  - selects: **Power level** (P1–P6, Auto), **Room fan level** and **Ducted
+    fan level** (1–6, Auto). Most boards use 7 = Auto; a stove with 5 power
+    levels may use 6 = Auto and then shows Auto as "P6";
   - numbers: **Room temperature setpoint** (5–35 °C), **Boiler target
-    temperature** (30–90 °C).
+    temperature** (30–90 °C);
+  - reported on single board models only, so disabled by default: hot water
+    temperature and target, buffer target, fuel mode (pellet / wood / combi),
+    boiler range limits.
 
   Unknown IDs keep their raw name (e.g. `J30015`, raw value) and are
   **disabled by default**; enable the ones you want in Home Assistant. Unknown
@@ -134,6 +140,23 @@ as a bit-banged SWD host (see `tools/samd_flash.py`): write `boot.bin` at
 | `0x3E400` | remembered stove datapoints |
 | `0x3EC00` | LED brightness              |
 | `0x3F000` | reserved (EEPROM emulation area set in the NVM user row; not erasable by the app) |
+
+## Sources
+
+The datapoint names, units and state/error texts in `app/dpinfo.c` were compiled
+from community reverse engineering; the wording in the table is our own. Thanks to:
+
+- [xcrittpm/ha-redpod-4heat](https://github.com/xcrittpm/ha-redpod-4heat) (MIT) —
+  local Home Assistant integration; datapoints confirmed on a real stove
+  (hours until service, active setpoint, fan levels, combustion phase, error codes).
+- [zaubererty/homeassistant-4heat](https://github.com/zaubererty/homeassistant-4heat) (MIT) —
+  Home Assistant integration with the datapoint, state and error catalog.
+- [leoshusar/homeassistant-4heat](https://github.com/leoshusar/homeassistant-4heat) —
+  fork of the integration above.
+- [leoshusar/4heat-esphome](https://github.com/leoshusar/4heat-esphome) (MIT) —
+  ESPHome component for the same serial protocol.
+- [Home Assistant community forum, thread 374040](https://community.home-assistant.io/t/374040) —
+  users' findings per controller board (meanings, scaling, which boards answer which IDs).
 
 ## Disclaimer
 

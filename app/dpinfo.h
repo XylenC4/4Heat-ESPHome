@@ -20,11 +20,13 @@ enum {
 #define DPF_PRESSURE  0x10   /* device_class pressure */
 #define DPF_CENTI     0x20   /* raw value is 1/100 of the unit */
 
+typedef struct { uint16_t code; const char *text; } dpopt_t;
+
 typedef struct {
 	uint16_t id;
 	uint8_t  kind, flags;
 	const char *oid, *name, *unit, *icon;
-	const char *const *opts;   /* DPK_TEXT/SELECT: text per code (index = code, 0 = no text) */
+	const dpopt_t *opts;       /* DPK_TEXT/SELECT: code -> text pairs */
 	uint8_t  nopts;
 	uint16_t min, max;         /* DPK_NUMBER range */
 } dpinfo_t;
@@ -32,6 +34,8 @@ typedef struct {
 const dpinfo_t *dpinfo_find(uint32_t id);
 /* text for a code, or 0 if the table has none */
 const char *dpinfo_text(const dpinfo_t *i, uint32_t code);
+/* code for a text (select command); returns -1 if unknown */
+int32_t dpinfo_code(const dpinfo_t *i, const uint8_t *text, uint32_t len);
 
 /* well-known IDs used by the thermostat entity and the red LED */
 #define DPID_STATE        30001u
