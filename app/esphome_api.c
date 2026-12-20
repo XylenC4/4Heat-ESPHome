@@ -3,7 +3,10 @@
    payload. No handshake/auth for plaintext; we still answer a legacy
    Authentication/Connect (id 3) with id 4 for older Home Assistant builds.
 
-   Entities: Firmware update entity, Power on / Power off / Unblock buttons, one
+   Connections are accepted only once the stove's datapoints are known (a set
+   remembered in flash counts), so Home Assistant never links a partial device.
+
+   Entities: Power on / Power off / Unblock buttons, one
    sensor per stove datapoint learned at runtime (stove.c), and one number
    control per read/write (B) datapoint -- disabled by default in Home Assistant,
    since some B parameters are technical settings. When the learned set changes,
@@ -40,23 +43,14 @@
 #define MT_NUMBER_CMD     51
 #define MT_LIST_BUTTON    61
 #define MT_BUTTON_CMD     62
-#define MT_LIST_UPDATE    116
-#define MT_STATE_UPDATE   117
-#define MT_UPDATE_CMD     118
 
 #define API_VER_MAJOR 1
 #define API_VER_MINOR 10
 
-/* Firmware version shown in Home Assistant's Update entity. Set FW_LATEST
-   above FW_VERSION (or feed it from a release manifest later) to surface
-   "update available"; equal values mean "up to date". Installing is done from
-   the device's own web page (/update), not over the API. */
-#define FW_VERSION     "1.3.1"
-#define FW_LATEST      "1.3.1"
-#define FW_RELEASE_URL "https://github.com/XylenC4/4Heat-ESPHome"
+/* firmware version, shown on Home Assistant's device page (DeviceInfo) */
+#define FW_VERSION     "1.4.0"
 
-#define KEY_FIRMWARE   8u      /* datapoint keys have a letter in bits 24..31 */
-#define KEY_BTN_ON     9u
+#define KEY_BTN_ON     9u      /* datapoint keys have a letter in bits 24..31 */
 #define KEY_BTN_OFF    10u
 #define KEY_BTN_UNBLOCK 11u
 #define KEY_NUMBER_BIT 0x80000000u   /* number control = datapoint key | bit 31 */
@@ -69,9 +63,9 @@
 #define KEY_SERVICE_PASSWORD DP_KEY('B', 20182)
 #define NUMBER_MAX     999999.0f
 
-/* entity index: 0 firmware, 1..3 buttons, then one sensor per datapoint,
+/* entity index: 0..2 buttons, then one sensor per datapoint,
    then one number per B datapoint */
-#define IDX_SENSOR0 (1 + NBTN)
+#define IDX_SENSOR0 NBTN
 static int n_numbers(void){ int j, n = 0; for (j=0;j<(int)g_dp_count;j++) if (DP_LETTER(g_dp[j].key)=='B') n++; return n; }
 static int nent(void) { return IDX_SENSOR0 + (int)g_dp_count + n_numbers(); }
 /* datapoint index of the k-th B datapoint */
@@ -92,9 +86,11 @@ typedef struct {
 	uint8_t  tx[1024];           /* one WINC send(); larger sends get truncated */
 } apicli_t;
 
-/* recv timeout is 120 s, so a live client always gets an event sooner; a slot
-   silent for longer lost its socket and is freed WITHOUT close() (see portal.c) */
-#define API_STALE_MS 150000u
+/* Home Assistant pings every ~20 s, so 60 s without data means the client is
+   gone: the recv timeout fires and we close. A slot without any event for
+   longer lost its socket and is freed WITHOUT close() (see portal.c). */
+#define API_RECV_TMO 60000u
+#define API_STALE_MS 90000u
 
 static apicli_t gCli[NAPI];
 static SOCKET   gApi = -1;
@@ -164,6 +160,8 @@ static void send_devinfo(apicli_t *c){
 	pb_string(&p, 3, gMacStr);
 	pb_string(&p, 4, "2026.1.0-4heat");
 	pb_string(&p, 6, "SAMW25");
+	pb_string(&p, 8, "xylenc4.4heat-esphome");   /* project_name (author.project) */
+	pb_string(&p, 9, FW_VERSION);                /* project_version */
 	pb_string(&p, 12, "4Heat (custom firmware)");
 	pb_string(&p, 13, "4Heat-ESPHome");
 	enq(c, MT_DEVINFO_RESP, gScratch, p.len);
@@ -174,14 +172,8 @@ static void send_list_idx(apicli_t *c, int idx){
 	static const char *const btn_name[NBTN] = { "Power on", "Power off", "Unblock" };
 	static const char *const btn_icon[NBTN] = { "mdi:power", "mdi:power-off", "mdi:lock-open-variant" };
 	pbuf p; pb_init(&p, gScratch, sizeof(gScratch));
-	if (idx == 0) {                                   /* firmware update entity */
-		pb_string(&p, 1, "firmware");
-		pb_fixed32(&p, 2, KEY_FIRMWARE);
-		pb_string(&p, 3, "Firmware");
-		pb_string(&p, 8, "firmware");
-		enq(c, MT_LIST_UPDATE, gScratch, p.len);
-	} else if (idx < IDX_SENSOR0) {                   /* stove command buttons */
-		int b = idx - 1;
+	if (idx < IDX_SENSOR0) {                          /* stove command buttons */
+		int b = idx;
 		pb_string(&p, 1, btn_oid[b]);
 		pb_fixed32(&p, 2, KEY_BTN_ON + (uint32_t)b);
 		pb_string(&p, 3, btn_name[b]);
@@ -229,21 +221,13 @@ static void send_number_state(apicli_t *c, int j){
 
 static void send_state_idx(apicli_t *c, int idx){
 	pbuf p; pb_init(&p, gScratch, sizeof(gScratch));
-	if (idx > 0 && idx < IDX_SENSOR0) return;        /* buttons have no state */
+	if (idx < IDX_SENSOR0) return;                   /* buttons have no state */
 	if (idx >= IDX_SENSOR0 + (int)g_dp_count) {      /* number control */
 		int j = nth_number(idx - IDX_SENSOR0 - (int)g_dp_count);
 		if (j >= 0) send_number_state(c, j);
 		return;
 	}
-	if (idx == 0) {
-		pb_fixed32(&p, 1, KEY_FIRMWARE);
-		pb_string(&p, 6, FW_VERSION);
-		pb_string(&p, 7, FW_LATEST);
-		pb_string(&p, 8, "4Heat firmware");
-		pb_string(&p, 9, "Install from the module's web page (/update).");
-		pb_string(&p, 10, FW_RELEASE_URL);
-		enq(c, MT_STATE_UPDATE, gScratch, p.len);
-	} else {
+	{
 		dp_t *d = &g_dp[idx-IDX_SENSOR0];
 		pb_fixed32(&p, 1, d->key);
 		if (d->valid) pb_opt_float(&p, 2, (float)d->val);
@@ -317,11 +301,6 @@ static void handle_msg(apicli_t *c, uint32_t type, const uint8_t *payload, uint3
 		enq(c, MT_DISCONNECT_RESP, gScratch, 0);
 		c->closing = 1;
 		break;
-	case MT_UPDATE_CMD:
-		/* Install isn't done over the API (use /update web page). Re-report
-		   the state so HA's Update card doesn't hang on "installing". */
-		if (room(c)) send_state_idx(c, 0);
-		break;
 	default: break;   /* ignore unknown / fire-and-forget requests */
 	}
 }
@@ -358,6 +337,9 @@ static void parse_frames(apicli_t *c){
 }
 
 /* ---- public ---- */
+/* datapoints known (discovered or remembered) and no discovery running */
+int esphome_ready(void){ return g_dp_count > 0 && g_link_state != LINK_SCAN; }
+
 void esphome_start(void){
 	struct sockaddr_in a;
 	int i;
@@ -387,8 +369,16 @@ void esphome_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg){
 				/* the WINC reused this id: any slot still holding it is dead */
 				esphome_forget_sock(acc->sock);
 				portal_forget_sock(acc->sock);
+				if (!esphome_ready()) { close(acc->sock); break; }   /* not before discovery */
 				c=cli_alloc(acc->sock);
-				if (c) recv(c->s, c->rx, sizeof(c->rx), 120000);
+				if (!c) {                    /* all slots taken: the oldest is likely dead */
+					int i, o = 0;
+					for (i=1;i<NAPI;i++) if ((int32_t)(gCli[i].last - gCli[o].last) < 0) o = i;
+					close(gCli[o].s); cli_free(&gCli[o]);
+					mb_log("esphome: evicted oldest client");
+					c=cli_alloc(acc->sock);
+				}
+				if (c) recv(c->s, c->rx, sizeof(c->rx), API_RECV_TMO);
 				else   close(acc->sock); } } break;
 		default: break;
 		}
@@ -400,12 +390,20 @@ void esphome_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg){
 		c->last = gNow;
 		switch (u8Msg){
 		case SOCKET_MSG_RECV: { tstrSocketRecvMsg *r=(tstrSocketRecvMsg*)pvMsg;
-			if (!r || r->s16BufferSize<=0){ close(c->s); cli_free(c); break; }
+			if (!r || r->s16BufferSize<=0){
+				/* Peer closed or reset (Home Assistant restarted, Wi-Fi dropped): the
+				   WINC already freed the socket and may have handed its id to the
+				   next connection, so a close() now would kill that one. Only our
+				   own timeout leaves the socket open on the WINC side: close it. */
+				if (r && r->s16BufferSize == SOCK_ERR_TIMEOUT) close(c->s);
+				cli_free(c);
+				mb_log("esphome: client gone");
+				break; }
 			/* recv was issued into rx + (old rxlen); new bytes land at rx[rxlen] */
 			c->rxlen += (uint16_t)r->s16BufferSize;
 			parse_frames(c);
 			if (c->rxlen < sizeof(c->rx))
-				recv(c->s, c->rx + c->rxlen, (uint16)(sizeof(c->rx) - c->rxlen), 120000);
+				recv(c->s, c->rx + c->rxlen, (uint16)(sizeof(c->rx) - c->rxlen), API_RECV_TMO);
 			else { close(c->s); cli_free(c); }   /* oversized frame: drop connection */
 			} break;
 		case SOCKET_MSG_SEND:

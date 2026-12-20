@@ -238,6 +238,8 @@ static int page_status(char *b, int max)
 		n=iapp(b,n,max,(int)g_dp_count);
 		n=sapp(b,n,max," datapoints remembered)");
 	}
+	n=sapp(b,n,max,"</p><p>Home Assistant (ESPHome API): ");
+	n=sapp(b,n,max,esphome_ready() ? "ready" : "waiting until the stove datapoints are discovered");
 	n=sapp(b,n,max,"</p><form method='POST' action='/stove-rescan'><button>Rediscover stove datapoints</button></form>"
 	               "<p>Home Assistant: add the ESPHome integration by this IP.</p>"
 	               "<p><a href='/update'>Firmware update</a></p>");

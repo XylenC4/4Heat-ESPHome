@@ -16,6 +16,7 @@ void esphome_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg);
    clients when the learned datapoint set changed. ms = millisecond tick. */
 void esphome_tick(uint32_t ms);
 /* Drop (without close) a client slot whose socket id was reused by the WINC. */
+int  esphome_ready(void);            /* accepting Home Assistant connections */
 void esphome_forget_sock(int8_t sock);
 
 #endif

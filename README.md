@@ -18,7 +18,15 @@ local, cloud-free setup experience, over-the-air updates, and a native
 - **Home Assistant via the ESPHome native API** (TCP 6053, plaintext) — no
   cloud, no MQTT broker, no custom HA plugin. Add it in HA under
   *Settings → Devices → ESPHome* by the module's IP. The device shows up as
-  **4Heat-ESPHome**.
+  **4Heat-ESPHome**; its device page shows the firmware version.
+  - Connections are accepted only once the stove's datapoints are known (a set
+    remembered from an earlier discovery counts), so Home Assistant never adds
+    a half-discovered device. During a rediscovery a connected Home Assistant
+    stays connected; new connections wait until it has finished.
+  - Robust against dropped connections: a Home Assistant that disappears
+    (restart, Wi-Fi loss) is cleaned up without disturbing other connections,
+    silent clients are closed after 60 s, and when both connection slots are
+    taken the oldest one makes room.
 - **Stove serial link** (`app/stove_link.c`) — same port as the original
   module: SERCOM4 USART, PB10 = TX, PB11 = RX, 9600 8N1, half duplex. Every
   frame is 20 bytes: `0x08`, letter, 5-digit ID, 12-char value, `0x0D`.
