@@ -14,6 +14,7 @@
 #include "netlist.h"
 #include "stove.h"
 #include "stove_link.h"
+#include "led.h"
 #include "wdt.h"
 #include "dbg.h"
 #include "samd21_regs.h"
@@ -168,6 +169,7 @@ int main(void)
 	wdt_init();               /* ~8 s watchdog: auto-reset if we ever hang */
 	nvm_init();
 	stove_init();             /* remembered stove datapoints -> entities at boot */
+	led_init();               /* board LEDs off */
 	stove_link_init();        /* serial link to the stove board (SERCOM4) */
 
 	nm_bsp_init();            /* configure WINC reset/chip-enable/wake pins */
@@ -214,6 +216,7 @@ int main(void)
 		stove_link_tick(g_ms);
 		esphome_tick(g_ms);
 		portal_tick(g_ms);
+		led_tick(g_ms);
 		MB.tick = t++;
 	}
 }

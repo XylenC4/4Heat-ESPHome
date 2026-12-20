@@ -159,4 +159,22 @@
 #define U_INT_RXC         (1u << 2)
 #define U_STATUS_ERRS     0x0007u        /* PERR | FERR | BUFOVF (write 1 to clear) */
 
+/* ---- TCC0 / TCC1 (LED PWM: PA05 = TCC0 WO1, PA06 = TCC1 WO0, PA07 = TCC1 WO1, mux E) ---- */
+#define PM_APBCMASK_TCC0      (1u << 8)
+#define PM_APBCMASK_TCC1      (1u << 9)
+#define GCLK_ID_TCC0_TCC1     0x1A
+#define PA_PMUX_FUNC_E        0x4
+#define TCC0_BASE             0x42002000UL
+#define TCC1_BASE             0x42002400UL
+#define TCC_CTRLA(b)          REG32((b) + 0x00)
+#define TCC_SYNCBUSY(b)       REG32((b) + 0x08)
+#define TCC_DRVCTRL(b)        REG32((b) + 0x18)
+#define TCC_WAVE(b)           REG32((b) + 0x3C)
+#define TCC_PER(b)            REG32((b) + 0x40)
+#define TCC_CC(b, n)          REG32((b) + 0x44 + 4u * (n))
+#define TCC_CTRLA_SWRST       (1u << 0)
+#define TCC_CTRLA_ENABLE      (1u << 1)
+#define TCC_WAVE_NPWM         0x2u
+#define TCC_DRVCTRL_INVEN(n)  (1u << (16 + (n)))
+
 #endif

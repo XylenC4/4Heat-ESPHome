@@ -6,7 +6,7 @@
    Connections are accepted only once the stove's datapoints are known (a set
    remembered in flash counts), so Home Assistant never links a partial device.
 
-   Entities: Power on / Power off / Unblock buttons, one
+   Entities: Power on / Power off / Unblock buttons, an LED brightness slider, one
    sensor per stove datapoint learned at runtime (stove.c), and one number
    control per read/write (B) datapoint -- disabled by default in Home Assistant,
    since some B parameters are technical settings. When the learned set changes,
@@ -21,6 +21,7 @@
 #include "portal.h"
 #include "esphome_api.h"
 #include "stove_link.h"
+#include "led.h"
 
 /* ---- message type IDs ---- */
 #define MT_HELLO_REQ      1
@@ -48,11 +49,12 @@
 #define API_VER_MINOR 10
 
 /* firmware version, shown on Home Assistant's device page (DeviceInfo) */
-#define FW_VERSION     "1.4.0"
+#define FW_VERSION     "1.5.0"
 
 #define KEY_BTN_ON     9u      /* datapoint keys have a letter in bits 24..31 */
 #define KEY_BTN_OFF    10u
 #define KEY_BTN_UNBLOCK 11u
+#define KEY_LED_BRIGHTNESS 12u
 #define KEY_NUMBER_BIT 0x80000000u   /* number control = datapoint key | bit 31 */
 #define SC_MEASUREMENT 1
 #define EC_CONFIG      1
@@ -63,9 +65,12 @@
 #define KEY_SERVICE_PASSWORD DP_KEY('B', 20182)
 #define NUMBER_MAX     999999.0f
 
-/* entity index: 0..2 buttons, then one sensor per datapoint,
+/* entity index: 0..2 buttons, 3 LED brightness, then one sensor per datapoint,
    then one number per B datapoint */
-#define IDX_SENSOR0 NBTN
+#define IDX_LED     NBTN
+#define IDX_SENSOR0 (NBTN + 1)
+#define NUMBER_MODE_SLIDER 2
+static uint8_t gLedPush;          /* brightness changed: push its state */
 static int n_numbers(void){ int j, n = 0; for (j=0;j<(int)g_dp_count;j++) if (DP_LETTER(g_dp[j].key)=='B') n++; return n; }
 static int nent(void) { return IDX_SENSOR0 + (int)g_dp_count + n_numbers(); }
 /* datapoint index of the k-th B datapoint */
@@ -172,13 +177,24 @@ static void send_list_idx(apicli_t *c, int idx){
 	static const char *const btn_name[NBTN] = { "Power on", "Power off", "Unblock" };
 	static const char *const btn_icon[NBTN] = { "mdi:power", "mdi:power-off", "mdi:lock-open-variant" };
 	pbuf p; pb_init(&p, gScratch, sizeof(gScratch));
-	if (idx < IDX_SENSOR0) {                          /* stove command buttons */
+	if (idx < NBTN) {                                 /* stove command buttons */
 		int b = idx;
 		pb_string(&p, 1, btn_oid[b]);
 		pb_fixed32(&p, 2, KEY_BTN_ON + (uint32_t)b);
 		pb_string(&p, 3, btn_name[b]);
 		pb_string(&p, 5, btn_icon[b]);
 		enq(c, MT_LIST_BUTTON, gScratch, p.len);
+	} else if (idx == IDX_LED) {                      /* LED brightness (number) */
+		pb_string(&p, 1, "led_brightness");
+		pb_fixed32(&p, 2, KEY_LED_BRIGHTNESS);
+		pb_string(&p, 3, "LED brightness");
+		pb_string(&p, 5, "mdi:led-on");
+		pb_float(&p, 7, 100.0f);                      /* min 0 = default */
+		pb_float(&p, 8, 1.0f);
+		pb_varint_field(&p, 10, EC_CONFIG);
+		pb_string(&p, 11, "%");
+		pb_varint_field(&p, 12, NUMBER_MODE_SLIDER);
+		enq(c, MT_LIST_NUMBER, gScratch, p.len);
 	} else if (idx >= IDX_SENSOR0 + (int)g_dp_count) { /* parameter control (number) */
 		char oid[16], name[16];
 		int j = nth_number(idx - IDX_SENSOR0 - (int)g_dp_count);
@@ -221,6 +237,12 @@ static void send_number_state(apicli_t *c, int j){
 
 static void send_state_idx(apicli_t *c, int idx){
 	pbuf p; pb_init(&p, gScratch, sizeof(gScratch));
+	if (idx == IDX_LED) {
+		pb_fixed32(&p, 1, KEY_LED_BRIGHTNESS);
+		pb_opt_float(&p, 2, (float)led_brightness());
+		enq(c, MT_STATE_NUMBER, gScratch, p.len);
+		return;
+	}
 	if (idx < IDX_SENSOR0) return;                   /* buttons have no state */
 	if (idx >= IDX_SENSOR0 + (int)g_dp_count) {      /* number control */
 		int j = nth_number(idx - IDX_SENSOR0 - (int)g_dp_count);
@@ -272,6 +294,9 @@ static void handle_command(uint32_t type, const uint8_t *payload, uint32_t plen)
 		uint32_t id = key == KEY_BTN_ON ? STOVE_CMD_ON : key == KEY_BTN_OFF ? STOVE_CMD_OFF :
 		              key == KEY_BTN_UNBLOCK ? STOVE_CMD_UNBLOCK : 0;
 		if (id) { stove_link_write('J', id, 1); mb_log("esphome: stove command"); }
+	} else if (key == KEY_LED_BRIGHTNESS) {
+		if (v >= 0.0f && v <= 100.0f) led_set_brightness((uint8_t)(v + 0.5f));
+		gLedPush = 1;                                 /* confirm (or snap back) in HA */
 	} else if ((key & KEY_NUMBER_BIT) && DP_LETTER(key & ~KEY_NUMBER_BIT) == 'B') {
 		int j = stove_find(key & ~KEY_NUMBER_BIT);
 		if (j < 0) return;
@@ -337,6 +362,9 @@ static void parse_frames(apicli_t *c){
 }
 
 /* ---- public ---- */
+/* Home Assistant clients connected and subscribed (link LED) */
+int esphome_clients(void){ int i, n = 0; for (i=0;i<NAPI;i++) if (gCli[i].used && gCli[i].subscribed) n++; return n; }
+
 /* datapoints known (discovered or remembered) and no discovery running */
 int esphome_ready(void){ return g_dp_count > 0 && g_link_state != LINK_SCAN; }
 
@@ -441,6 +469,7 @@ void esphome_tick(uint32_t ms){
 	for (i=0;i<NAPI;i++){
 		apicli_t *c=&gCli[i];
 		if (!c->used || !c->subscribed) continue;
+		if (gLedPush && c->list_pos < 0 && room(c)) send_state_idx(c, IDX_LED);
 		if (c->list_pos < 0 && c->state_pos < 0)
 			for (j=0;j<(int)g_dp_count && room(c);j++) if (g_dp[j].dirty) {
 				send_state_idx(c, IDX_SENSOR0 + j);
@@ -450,4 +479,5 @@ void esphome_tick(uint32_t ms){
 		flush(c);
 	}
 	for (j=0;j<(int)g_dp_count;j++) g_dp[j].dirty = 0;
+	gLedPush = 0;
 }

@@ -29,6 +29,7 @@ SRCS="
  app/wdt.c
  app/stove.c
  app/stove_link.c
+ app/led.c
  app/ota.c
  $VEND/common/source/nm_common.c
  $VEND/driver/source/nmasic.c

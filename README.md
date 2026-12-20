@@ -59,6 +59,17 @@ local, cloud-free setup experience, over-the-air updates, and a native
 - **Status page** shows the link state and has a *Rediscover stove datapoints*
   button; `GET /stove.txt` lists the link state (incl. confirmed/failed writes) and
   every raw value.
+- **Status LEDs** (all three on the module):
+
+  | LED   | Meaning |
+  |-------|---------|
+  | blue  | on = connected to Wi-Fi, fast blink = connecting, slow blink = setup hotspot |
+  | green | on = Home Assistant connected |
+  | red   | on = stove not answering (also before the first discovery) |
+
+  Brightness is set with the **LED brightness** slider in Home Assistant
+  (Configuration section, 0–100 %, 0 = all off). It is hardware PWM, so there is no
+  flicker, and the value is kept across power cycles (saved 10 s after the last change).
 
 > Not yet verified on a real stove: whether every controller board stays silent
 > for IDs it does not have (if it answers all of them, discovery stops at 128
@@ -103,6 +114,7 @@ as a bit-banged SWD host (see `tools/samd_flash.py`): write `boot.bin` at
 | `0x20000` | OTA staging                 |
 | `0x3E000` | config (Wi-Fi credentials)  |
 | `0x3E400` | remembered stove datapoints |
+| `0x3EC00` | LED brightness              |
 | `0x3F000` | reserved (EEPROM emulation area set in the NVM user row; not erasable by the app) |
 
 ## Disclaimer
