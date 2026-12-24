@@ -130,23 +130,26 @@ as a bit-banged SWD host (see `tools/samd_flash.py`): write `boot.bin` at
 
 ### Debug header (P2)
 
-P2 is a standard ARM Cortex 10-pin (2×5, 1.27 mm) SWD header. With the board
-oriented as in the photo, pin 1 (3V3) is the bottom pad of the right-hand
-column. The `+` printed next to the left-hand column does not mark pin 1. The
-ESP32 column gives the GPIO numbers that `tools/` use.
+P2 is a 2×5, 1.27 mm header with SWD on it. Its pinout is **not** the standard
+ARM Cortex 10-pin layout, so a stock Cortex debug cable does not fit as is.
+The board has no pin numbers printed; the numbers below are the ones used in
+the photo, with the board oriented as shown (pin 1 = bottom of the right-hand
+column). The ESP32 column gives the GPIO numbers that `tools/` use.
 
 ![P2 debug header pinout](docs/debug-header.webp)
 
-| Pin | Function    | ESP32 GPIO | Pin | Function    | ESP32 GPIO |
-|-----|-------------|------------|-----|-------------|------------|
-| 1   | 3V3 (VTref) | 15         | 2   | SWDIO       | 8          |
-| 3   | GND         | 7          | 4   | SWCLK       | 9          |
-| 5   | GND         | 6          | 6   | NC (SWO)    | 11         |
-| 7   | NC (key)    | 5          | 8   | NC          | 12         |
-| 9   | GND         | 4          | 10  | nRESET      | 13         |
+| Left column (top → bottom) | ESP32 GPIO | Right column (top → bottom) | ESP32 GPIO |
+|----------------------------|------------|-----------------------------|------------|
+| 10 · 3V3                   | 15         | 9 · SWDIO                   | 8          |
+| 8 · GND                    | 7          | 7 · SWCLK                   | 9          |
+| 6 · GND                    | 6          | 5 · NC                      | 11         |
+| 4 · NC                     | 5          | 3 · NC                      | 12         |
+| 2 · GND                    | 4          | 1 · nRESET                  | 13         |
 
-Only SWDIO, SWCLK, nRESET and GND are needed to flash. The SAMD21 (Cortex-M0+)
-has no SWO, so pin 6 is unused.
+SWDIO and SWCLK were confirmed by having the firmware toggle them (see
+`PIN_BLINK` in `app/main.c`), 3V3 and nRESET with a meter, and GND and NC by
+reading the pins from the ESP32. Only SWDIO, SWCLK, nRESET and GND are needed
+to flash.
 
 > ⚠️ Flashing replaces whatever is currently on the module. Make a full backup
 > of the module's flash first if you want to be able to revert.

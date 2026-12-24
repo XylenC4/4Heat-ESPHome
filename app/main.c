@@ -29,6 +29,28 @@ extern void winc_irq_poll(void);
 #define FWVER 1                       /* build version marker (MB.d0) */
 #endif
 
+#ifdef PIN_BLINK
+/* Bench test, off by default: build with EXTRA=-DPIN_BLINK=<n> to toggle PA<n>
+ * between 3V3 and 0 V once a second, e.g. to find the pin on the P2 header
+ * (31 = SWDIO, 30 = SWCLK). Turning a debug pin into a GPIO disconnects SWD
+ * until the next reset; a debugger can still attach by holding nRESET low. */
+static void pin_blink_tick(uint32_t ms)
+{
+	static uint32_t last;
+	static uint8_t init, on;
+	if (!init) {
+		PA_PINCFG(PIN_BLINK) = 0;              /* plain GPIO, no peripheral */
+		PA_OUTCLR = 1u << PIN_BLINK;
+		PA_DIRSET = 1u << PIN_BLINK;
+		init = 1; last = ms;
+	}
+	if (ms - last >= 1000u) {
+		last = ms; on ^= 1u;
+		if (on) PA_OUTSET = 1u << PIN_BLINK; else PA_OUTCLR = 1u << PIN_BLINK;
+	}
+}
+#endif
+
 static cfg_t   gCfg;
 static uint8_t gApMode;
 wifi_net_t     g_nets[NET_MAX];
@@ -217,6 +239,9 @@ int main(void)
 		esphome_tick(g_ms);
 		portal_tick(g_ms);
 		led_tick(g_ms);
+#ifdef PIN_BLINK
+		pin_blink_tick(g_ms);
+#endif
 		MB.tick = t++;
 	}
 }
