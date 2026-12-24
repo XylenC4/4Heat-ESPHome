@@ -234,17 +234,75 @@ updated file still fails to load after `/restart`, `main.py` puts the `.bak`
 files back and restarts, so Wi-Fi access survives a bad update:
 
 ```sh
-for f in dumplib.py samd_flash.py swd_wifi.py; do
+for f in dumplib.py samd_flash.py cmsis_dap.py swd_wifi.py; do
   curl --data-binary @tools/$f "$E/put?key=$K&file=$f"
 done
 curl --data-binary @tools/swd_main.py "$E/put?key=$K&file=main.py"
 curl -X POST "$E/restart?key=$K"
 ```
 
+**GDB through OpenOCD.** During the window the ESP32 also serves
+**CMSIS-DAP over TCP on port 4441** (`tools/cmsis_dap.py`), so the module can
+be debugged with GDB: breakpoints, stepping, variables, backtraces against
+`build/fw.elf`, and flashing. It needs an OpenOCD newer than 0.12.0 (0.12.0,
+what most distributions ship, has no CMSIS-DAP TCP backend). Build it from
+source:
+
+```sh
+git clone --depth 1 https://github.com/openocd-org/openocd.git && cd openocd
+./bootstrap && ./configure --prefix=$HOME/opt/openocd --enable-cmsis-dap-tcp
+make -j && make install
+```
+
+Then:
+
+```sh
+OO=$HOME/opt/openocd
+$OO/bin/openocd -s $OO/share/openocd/scripts -f tools/openocd-4heat-dap.cfg
+# (another host: -c "set DAP_HOST 192.168.178.57" before -f)
+gdb-multiarch build/fw.elf -ex "target extended-remote :3333"
+```
+
+Flash through OpenOCD (the same image `/flash` takes; ~28 s with verify):
+
+```sh
+$OO/bin/openocd -s $OO/share/openocd/scripts -f tools/openocd-4heat-dap.cfg \
+  -c "init; reset halt; program build/fw.bin 0x2000 verify; reset run; shutdown"
+```
+
+Measured over Wi-Fi:
+
+| Step                            | time   |
+|---------------------------------|-------:|
+| OpenOCD start (find the target) | 0.9 s  |
+| GDB connect + halt              | 0.4 s  |
+| backtrace                       | 0.1 s  |
+| breakpoint + continue until hit | 0.4 s  |
+| `next` twice                    | 4.4 s  |
+| `finish`                        | 0.7 s  |
+
+CMSIS-DAP sends whole lists of SWD transfers in one packet (all core
+registers, a block of memory), so most GDB actions cost a few Wi-Fi round
+trips. The SWD bits are clocked by MicroPython `viper` code writing the GPIO
+registers directly. `next`/`step` are the slowest (GDB steps one instruction
+at a time); `until <line>` and `advance <function>` are quicker.
+
+While OpenOCD is connected the ESP32 serves only OpenOCD, so the HTTP API
+does not answer. When GDB detaches the module runs again (set in the
+config), and at the end of the window the ESP32 removes any breakpoints and
+watchpoints that are left and lets the core run, so a forgotten debug
+session cannot leave the module stopped or crash it later.
+
+> ⚠️ Keep halts short. After being halted for several minutes the module
+> dropped off Wi-Fi: its firmware kept running and still reported a
+> connection, but the Wi-Fi chip no longer answered. Its firmware never got
+> a "link down" event, so it did not reconnect. `POST /reset` (or the reset
+> button) fixes it. Halts of 20 s were fine.
+
 First install on the ESP32 (MicroPython 1.29 or later) over USB:
 
 ```sh
-mpremote cp tools/dumplib.py tools/samd_flash.py tools/swd_wifi.py : \
+mpremote cp tools/dumplib.py tools/samd_flash.py tools/cmsis_dap.py tools/swd_wifi.py : \
   + cp tools/swd_main.py :main.py + reset
 ```
 

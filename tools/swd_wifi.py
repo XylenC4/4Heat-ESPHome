@@ -32,11 +32,17 @@
 #   POST /put?file=swd_wifi.py        replace one of the ESP32's own .py files
 #                                     (syntax-checked, old one kept as .bak)
 #   POST /restart                     restart the ESP32 (to load new files)
+#
+# During the window, TCP port 4441 serves CMSIS-DAP for OpenOCD's
+# "cmsis-dap backend tcp" (cmsis_dap.py), so OpenOCD + GDB can debug the
+# module through the ESP32. It needs an OpenOCD built after 0.12.0. See
+# README.md.
 
-import network, socket, time, machine, binascii, struct, os
+import network, socket, time, machine, binascii, struct, os, select
 from machine import Pin
 import dumplib as d
 import samd_flash as sf
+import cmsis_dap
 
 WINDOW_S = 300           # window after boot
 EXTEND_S = 120           # each request keeps the window open at least this long
@@ -141,6 +147,10 @@ def join(ssid, psk):
     while not sta.isconnected() and time.ticks_diff(time.ticks_ms(), t) < 20000:
         time.sleep_ms(200)
     if sta.isconnected():
+        try:
+            sta.config(pm=sta.PM_NONE)  # no power save: it adds ~100 ms per reply
+        except Exception:
+            pass
         return sta.ifconfig()[0]
     sta.active(False)
     return None
@@ -296,6 +306,14 @@ def halt(s):
 
 
 def resume(s):
+    # Remove breakpoints, watchpoints and vector catch that a debugger (GDB)
+    # may have left behind: with debug off, a breakpoint would HardFault.
+    sf.mem_wr(s, 0xE0002000, 0x2)           # FP_CTRL: KEY, breakpoint unit off
+    for a in (0xE0002008, 0xE000200C, 0xE0002010, 0xE0002014):
+        sf.mem_wr(s, a, 0)                  # FP_COMP0..3
+    sf.mem_wr(s, 0xE0001028, 0)             # DWT_FUNCTION0
+    sf.mem_wr(s, 0xE0001038, 0)             # DWT_FUNCTION1
+    sf.mem_wr(s, 0xE000EDFC, 0)             # DEMCR: no vector catch
     sf.mem_wr(s, DFSR, 0x1F)                # clear the sticky halt reasons
     sf.mem_wr(s, DHCSR, 0xA05F0000)         # leave debug state, run
 
@@ -498,13 +516,22 @@ def handle(c, key, left_s):
     return False
 
 
+def listener(port):
+    l = socket.socket()
+    l.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    l.bind(socket.getaddrinfo('0.0.0.0', port)[0][-1])
+    l.listen(2)
+    return l
+
+
 def serve(key, boot_ms):
+    global HALTED_AT
     deadline = time.ticks_add(boot_ms, WINDOW_S * 1000)
-    srv = socket.socket()
-    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    srv.bind(socket.getaddrinfo('0.0.0.0', 80)[0][-1])
-    srv.listen(2)
-    srv.settimeout(1)
+    srv = listener(80)
+    dap = listener(cmsis_dap.PORT)
+    poll = select.poll()
+    poll.register(srv, select.POLLIN)
+    poll.register(dap, select.POLLIN)
     try:
         while time.ticks_diff(deadline, time.ticks_ms()) > 0:
             if HALTED_AT is not None and time.ticks_diff(time.ticks_ms(), HALTED_AT) > HALT_MAX_S * 1000:
@@ -513,28 +540,43 @@ def serve(key, boot_ms):
                     do_resume()
                 except Exception as e:
                     log('resume failed:', e)
+            ready = poll.poll(1000)
+            if not ready:
+                continue
+            sock = ready[0][0]
             try:
-                c, _ = srv.accept()
+                c, _ = sock.accept()
             except OSError:
                 continue
             stop = False
-            try:
-                c.settimeout(30)
-                left = time.ticks_diff(deadline, time.ticks_ms()) // 1000
-                stop = handle(c, key, left)
-            except Exception as e:
-                log('request failed:', e)
+            if sock is dap:
+                log('CMSIS-DAP client connected')
                 try:
-                    reply(c, 500, 'error: %s\n' % e)
-                except Exception:
-                    pass
-            finally:
-                c.close()
-                release()
+                    n, secs = cmsis_dap.session(c)
+                    log('CMSIS-DAP client gone: %d packets in %d s' % (n, secs))
+                except Exception as e:
+                    log('CMSIS-DAP failed:', e)
+                finally:
+                    c.close()
+                    release()
+            else:
+                try:
+                    c.settimeout(30)
+                    left = time.ticks_diff(deadline, time.ticks_ms()) // 1000
+                    stop = handle(c, key, left)
+                except Exception as e:
+                    log('request failed:', e)
+                    try:
+                        reply(c, 500, 'error: %s\n' % e)
+                    except Exception:
+                        pass
+                finally:
+                    c.close()
+                    release()
             if stop == 'restart':
                 srv.close()
-                if HALTED_AT is not None:
-                    do_resume()
+                dap.close()
+                do_resume()
                 time.sleep_ms(200)
                 machine.reset()
             if stop:
@@ -544,11 +586,11 @@ def serve(key, boot_ms):
                 deadline = ext
     finally:
         srv.close()
-        if HALTED_AT is not None:
-            try:
-                do_resume()                 # never leave the module stopped
-            except Exception as e:
-                log('resume failed:', e)
+        dap.close()
+        try:
+            do_resume()                 # never leave the module stopped
+        except Exception as e:
+            log('resume failed:', e)
 
 
 def sleep_until_reset():
