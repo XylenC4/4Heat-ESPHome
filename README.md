@@ -13,8 +13,15 @@ local, cloud-free setup experience, over-the-air updates, and a native
   scan** (SSID + signal strength), manual SSID entry, and a **rescan** button.
 - **Persistent credentials** in flash, with automatic station reconnect.
 - **Web firmware update** (`/update`) — upload an app image; it is CRC-verified,
-  staged, and applied by a small resident bootloader. Power-fail safe (a bad or
-  interrupted upload is never applied).
+  staged, and applied by a small resident bootloader. Power-fail safe (an
+  interrupted upload is never applied). Files that are not an app image linked
+  for `0x02000` are rejected.
+  - Uploads need a **password** (8-32 characters, no spaces). Set it on
+    `/update`; until then uploads are refused. Forgot it? Double-press reset
+    and set a new one on the setup hotspot's *Firmware update* page.
+  - One upload at a time; a second one gets HTTP 409. An upload that goes
+    silent is dropped after 20 s.
+  - From a shell: `curl -m 20 -H 'X-OTA-Password: ...' --data-binary @build/fw.bin http://<ip>/ota`
 - **Double-press reset** to force the setup portal back up.
 - **Watchdog** (~8 s) — the module resets and recovers by itself if it ever hangs.
 - **Link check** — the module pings its gateway every 30 s and reboots itself
@@ -363,9 +370,12 @@ the ESP32, see above). `build/fw.elf` must match the firmware on the module.
 
 ### Known issues
 
-- **`/ota` has no login.** Anyone on the same network can upload firmware.
-  Uploads are only checked for being an app image linked for `0x02000`
-  (size, stack and reset address); others are rejected with HTTP 400.
+- **The upload password is only as private as the network.** The web page is
+  plain HTTP, so the password is sent unencrypted, and until one is set anyone
+  on the network can set it. It is stored in plain text in flash, and SWD
+  access (including the ESP32 bridge during its window) bypasses it.
+- Not tested: setting a new password in setup mode without the old one, and
+  `POST /save` (Wi-Fi settings) being ignored outside setup mode.
 - **Wi-Fi chip degrades after a connection flood while the core is
   halted** (see the halt table above). After resuming, connections complete
   but the servers never answer; closing sockets 4-6 by force or recreating
@@ -384,6 +394,7 @@ the ESP32, see above). `build/fw.elf` must match the firmware on the module.
 | `0x20000` | OTA staging                 |
 | `0x3E000` | config (Wi-Fi credentials)  |
 | `0x3E400` | remembered stove datapoints |
+| `0x3E800` | firmware upload password    |
 | `0x3EC00` | LED brightness              |
 | `0x3F000` | reserved (EEPROM emulation area set in the NVM user row; not erasable by the app) |
 

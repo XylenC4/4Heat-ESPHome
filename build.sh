@@ -32,6 +32,7 @@ SRCS="
  app/led.c
  app/dpinfo.c
  app/ota.c
+ app/otapw.c
  app/linkcheck.c
  app/winc_socket.c
  $VEND/common/source/nm_common.c

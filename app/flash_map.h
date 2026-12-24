@@ -16,6 +16,7 @@
    (0x3F000-0x3FFFF) for EEPROM emulation: row erase from the app does not work
    there. Keep all our flash data in 0x3E000-0x3EFFF.                         */
 #define DPS_BASE      0x0003E400u          /* remembered stove datapoint set (<=3 rows) */
+#define OTAPW_BASE    0x0003E800u          /* firmware upload password (own row) */
 #define LEDCFG_BASE 0x0003EC00u     /* LED brightness (own row: never touches the Wi-Fi config) */
 
 #endif

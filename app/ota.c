@@ -80,13 +80,15 @@ const char *ota_http_page(void)
 	"<h2>Firmware update</h2>"
 	"<p style='font-size:13px;color:#666'>Upload an app image (.bin). The module "
 	"checks that it is an app image, then reboots and applies it. If the upload is incomplete it is ignored.</p>"
+	"<input type=password id=p placeholder='Upload password'>"
 	"<input type=file id=f accept='.bin'>"
 	"<button onclick='u()'>Upload &amp; apply</button><p id=s></p>"
+	"<input type=password id=w placeholder='New password (8-32 characters, no spaces)'>"
+	"<button onclick='c()'>Set password</button>"
 	"<p><a href='/'>&larr; Back</a></p>"
-	"<script>function u(){var f=document.getElementById('f').files[0];if(!f){return}"
-	"var r=new FileReader();r.onload=function(){var s=document.getElementById('s');"
-	"s.innerText='Uploading '+f.size+' bytes...';"
-	"fetch('/ota',{method:'POST',body:r.result}).then(x=>x.text())"
-	".then(t=>{s.innerText=t.startsWith('OTA OK')?t+' \\u2014 rebooting, reconnect in ~15s':t})"
-	".catch(e=>{s.innerText='upload failed'})};r.readAsArrayBuffer(f)}</script>";
+	"<script>var $=i=>document.getElementById(i),m=t=>$('s').innerText=t;"
+	"function r(u,h,b){h['X-OTA-Password']=$('p').value;"
+	"fetch(u,{method:'POST',headers:h,body:b}).then(x=>x.text()).then(m).catch(e=>m('Failed: '+e.message))}"
+	"function u(){var f=$('f').files[0];if(f){m('Uploading '+f.size+' bytes...');r('/ota',{},f)}}"
+	"function c(){r('/ota-password',{'X-OTA-New':$('w').value})}</script>";
 }

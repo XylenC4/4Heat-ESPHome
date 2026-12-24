@@ -12,6 +12,7 @@
 #include "stove_link.h"
 #include "dbg.h"
 #include "winc_socket.h"
+#include "otapw.h"
 
 extern void reboot(void);
 /* set to request a live rescan (handled in main's loop); AP is dropped+rebuilt */
@@ -32,7 +33,8 @@ typedef struct {
 	uint8_t sending;
 	uint8_t reboot_after;
 	uint8_t rescan_after;
-	uint8_t mode;              /* 0 = normal HTTP, 1 = OTA streaming */
+	uint8_t mode;              /* 0 = normal HTTP, 1 = OTA streaming, 2 = refused OTA (body ignored) */
+	const char *deny;          /* mode 2: the response */
 	uint16_t blen;
 	int      txtotal, txsent;  /* chunked response send */
 	uint32_t ota_total;
@@ -85,11 +87,48 @@ static void tx_start(cli_t *c, int n){
 }
 static void cli_free(cli_t *c){ c->used=0; }
 
+/* Value of a request header in b[0..n) (trimmed); returns its length, 0 if absent. */
+static int hdr_str(const char *b, int n, const char *name, const char **val)
+{
+	int nl = (int)strlen(name), i, e;
+	*val = b;
+	for (i = 1; i + nl < n; i++) {
+		if (b[i-1] != '\n' || b[i+nl] != ':' || strncasecmp(b+i, name, nl)) continue;
+		i += nl + 1;
+		while (i < n && b[i] == ' ') i++;
+		for (e = i; e < n && b[e] != '\r' && b[e] != '\n'; e++) { }
+		while (e > i && b[e-1] == ' ') e--;
+		*val = b + i;
+		return e - i;
+	}
+	return 0;
+}
+
+#define RESP(status, text) "HTTP/1.0 " status "\r\nContent-Type:text/plain\r\nConnection:close\r\n\r\n" text
+
+/* May this client upload now? 0 = yes, else the refusal to send. */
+static const char *ota_refusal(const cli_t *c, int he){
+	const char *pw; int i, n;
+	if (!otapw_is_set()) return RESP("403 Forbidden", "Refused: set an upload password on /update first");
+	n = hdr_str(c->buf, he, "X-OTA-Password", &pw);
+	if (!otapw_check(pw, n)) return RESP("401 Unauthorized", "Refused: wrong or missing upload password");
+	for (i=0;i<NCLI;i++)
+		if (&gCli[i] != c && gCli[i].used && gCli[i].mode == 1)
+			return RESP("409 Conflict", "Refused: another upload is running");
+	return 0;
+}
+
 /* whole OTA body received: check + stage it, tell the client */
 static void ota_reply(cli_t *c){
-	static const char OK[]="HTTP/1.0 200 OK\r\nConnection:close\r\n\r\nOTA OK";
+	static const char OK[]="HTTP/1.0 200 OK\r\nConnection:close\r\n\r\nOTA OK, rebooting. Reconnect in ~15 s.";
 	static const char BAD[]="HTTP/1.0 400 Bad Request\r\nConnection:close\r\n\r\nRejected: not an app image for this module (build with ./build.sh)";
 	int n;
+	if (c->mode == 2) {
+		n = (int)strlen(c->deny);
+		memcpy(c->buf, c->deny, n); c->sending=1;
+		send(c->s, c->buf, (uint16)n, 0);
+		return;
+	}
 	c->reboot_after = ota_finalize();
 	n = c->reboot_after ? sizeof(OK)-1 : sizeof(BAD)-1;
 	memcpy(c->buf, c->reboot_after ? OK : BAD, n); c->sending=1;
@@ -302,8 +341,26 @@ static int page_update(char *b, int max)
 	int n=0;
 	n=sapp(b,n,max,HDR_HTML);
 	n=sapp(b,n,max,HEAD);
+	if (!otapw_is_set()) n=sapp(b,n,max,"<p><b>No upload password yet:</b> set one below to allow uploads.</p>");
+	else if (gAp) n=sapp(b,n,max,"<p>Forgot the password? Just set a new one here.</p>");
 	n=sapp(b,n,max,ota_http_page());
 	return n;
+}
+
+/* Changing the password needs the current one, except in setup mode, which
+   needs access to the module (double-press reset): that is the way back in. */
+static int set_password(cli_t *c, int he)
+{
+	const char *pw, *nw, *r;
+	int pn = hdr_str(c->buf, he, "X-OTA-Password", &pw);
+	int nn = hdr_str(c->buf, he, "X-OTA-New", &nw);
+	if (!gAp && otapw_is_set() && !otapw_check(pw, pn))
+		r = RESP("401 Unauthorized", "Refused: enter the current password in the upload password field");
+	else if (!otapw_set(nw, nn))
+		r = RESP("400 Bad Request", "Not saved: use 8-32 letters, digits or symbols, no spaces");
+	else
+		r = RESP("200 OK", "Password saved");
+	return sapp(c->buf, 0, sizeof(c->buf), r);
 }
 
 /* ---------- request dispatch ---------- */
@@ -313,7 +370,7 @@ static void handle_request(cli_t *c)
 	int n;
 	c->buf[c->blen < (int)sizeof(c->buf) ? c->blen : (int)sizeof(c->buf)-1] = 0;
 
-	if (!strncmp(c->buf, "POST /save", 10)) {
+	if (gAp && !strncmp(c->buf, "POST /save", 10)) {
 		char ssid[33], psk[65];
 		int bodylen = c->blen - he;
 		form_field(c->buf+he, bodylen, "ssid", ssid, sizeof(ssid));
@@ -323,8 +380,10 @@ static void handle_request(cli_t *c)
 			n = page_saved(c->buf, sizeof(c->buf));
 			c->reboot_after = 1;
 		} else {
-			n = gAp ? page_setup(c->buf, sizeof(c->buf)) : page_status(c->buf, sizeof(c->buf));
+			n = page_setup(c->buf, sizeof(c->buf));
 		}
+	} else if (!strncmp(c->buf, "POST /ota-password ", 19)) {
+		n = set_password(c, he);
 #ifdef STOVE_SIM
 	} else if (!strncmp(c->buf, "POST /stove-sim", 15)) {
 		/* TEST BUILDS ONLY: configure the simulated stove board, or "CLEAR" */
@@ -444,8 +503,8 @@ void portal_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg)
 				cli_free(c); break; }
 			n = r->s16BufferSize;
 
-			if (c->mode==1) {                     /* OTA streaming: recv into buf[0] */
-				ota_feed((const uint8_t*)c->buf, (uint32_t)n);
+			if (c->mode) {                        /* OTA streaming: recv into buf[0] */
+				if (c->mode==1) ota_feed((const uint8_t*)c->buf, (uint32_t)n);
 				c->ota_written += (uint32_t)n;
 				if (c->ota_written >= c->ota_total) {
 					ota_reply(c);
@@ -457,12 +516,14 @@ void portal_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg)
 
 			c->blen += n;
 			he = find_hdr_end(c->buf, c->blen);
-			if (he>=0 && !strncmp(c->buf, "POST /ota", 9)) {   /* switch to streaming */
+			if (he>=0 && !strncmp(c->buf, "POST /ota ", 10)) {   /* switch to streaming */
 				int cl = hdr_int(c->buf, he, "Content-Length"); if (cl<0) cl=0;
-				ota_begin((uint32_t)cl);
-				c->mode=1; c->ota_total=(uint32_t)cl; c->ota_written=0;
+				c->deny = ota_refusal(c, he);
+				c->mode = c->deny ? 2 : 1;
+				if (c->mode==1) ota_begin((uint32_t)cl);
+				c->ota_total=(uint32_t)cl; c->ota_written=0;
 				bodyhave = c->blen - he;
-				if (bodyhave>0){ ota_feed((const uint8_t*)(c->buf+he),(uint32_t)bodyhave); c->ota_written=(uint32_t)bodyhave; }
+				if (bodyhave>0){ if (c->mode==1) ota_feed((const uint8_t*)(c->buf+he),(uint32_t)bodyhave); c->ota_written=(uint32_t)bodyhave; }
 				if (c->ota_written >= c->ota_total) {
 					ota_reply(c);
 				} else {
