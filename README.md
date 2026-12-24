@@ -5,6 +5,8 @@ Open-source replacement firmware for the **4Heat** Wi-Fi module — a Microchip
 local, cloud-free setup experience, over-the-air updates, and a native
 **Home Assistant** interface. Bare-metal C, no RTOS.
 
+![4Heat Wi-Fi module board (0CST3FR000010_R3) with the SAMW25 module](docs/board.webp)
+
 ## Features
 
 - **Wi-Fi setup portal** — open SoftAP + captive portal with a **live network
@@ -125,6 +127,25 @@ tools/fetch_driver.sh          # fetch the ATWINC host driver (Arduino WiFi101) 
 Any SWD programmer works. The included `tools/` use an ESP32 running MicroPython
 as a bit-banged SWD host (see `tools/samd_flash.py`): write `boot.bin` at
 `0x00000` and the app at `0x02000`.
+
+### Debug header (P2)
+
+P2 is a standard ARM Cortex 10-pin (2×5, 1.27 mm) SWD header. Pin 1 is next to
+the `+` mark on the silkscreen. The ESP32 column gives the GPIO numbers that
+`tools/` use.
+
+![P2 debug header pinout](docs/debug-header.webp)
+
+| Pin | Function    | ESP32 GPIO | Pin | Function    | ESP32 GPIO |
+|-----|-------------|------------|-----|-------------|------------|
+| 1   | 3V3 (VTref) | 15         | 2   | SWDIO       | 8          |
+| 3   | GND         | 7          | 4   | SWCLK       | 9          |
+| 5   | GND         | 6          | 6   | NC (SWO)    | 11         |
+| 7   | NC (key)    | 5          | 8   | NC          | 12         |
+| 9   | GND         | 4          | 10  | nRESET      | 13         |
+
+Only SWDIO, SWCLK, nRESET and GND are needed to flash. The SAMD21 (Cortex-M0+)
+has no SWO, so pin 6 is unused.
 
 > ⚠️ Flashing replaces whatever is currently on the module. Make a full backup
 > of the module's flash first if you want to be able to revert.
