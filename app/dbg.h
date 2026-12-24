@@ -17,6 +17,7 @@ typedef struct {
 	volatile uint32_t seq;         /* 0x20 bumps on each mb_log()           */
 	volatile uint32_t d0,d1,d2,d3; /* 0x24.. scratch diagnostics            */
 	volatile char     msg[96];     /* 0x34 last log string                  */
+	volatile uint32_t link;        /* 0x94 link check: reboots<<16 | armed<<15 | misses */
 } dbg_mb_t;
 
 #define MB (*(dbg_mb_t *)0x20007C00u)

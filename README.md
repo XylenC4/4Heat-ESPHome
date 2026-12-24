@@ -17,6 +17,12 @@ local, cloud-free setup experience, over-the-air updates, and a native
   interrupted upload is never applied).
 - **Double-press reset** to force the setup portal back up.
 - **Watchdog** (~8 s) — the module resets and recovers by itself if it ever hangs.
+- **Link check** — the module pings its gateway every 30 s and reboots itself
+  (~5 s offline) after 3 missed replies, or after 5 min without an IP once
+  the link had worked. It only arms after the first answered ping, so a
+  router that ignores pings never causes reboots. Reboots by the check are
+  counted in the debug mailbox (`0x20007C94`: reboots << 16 | armed << 15 |
+  misses).
 - **Home Assistant via the ESPHome native API** (TCP 6053, plaintext) — no
   cloud, no MQTT broker, no custom HA plugin. Add it in HA under
   *Settings → Devices → ESPHome* by the module's IP. The device shows up as
@@ -294,10 +300,10 @@ watchpoints that are left and lets the core run, so a forgotten debug
 session cannot leave the module stopped or crash it later.
 
 > ⚠️ Keep halts short. After being halted for several minutes the module
-> dropped off Wi-Fi: its firmware kept running and still reported a
-> connection, but the Wi-Fi chip no longer answered. Its firmware never got
-> a "link down" event, so it did not reconnect. `POST /reset` (or the reset
-> button) fixes it. Halts of 20 s were fine.
+> once dropped off Wi-Fi without a "link down" event: its firmware kept
+> running and reported a connection, but the Wi-Fi chip no longer answered.
+> The link check (see the feature list) now reboots it within ~2 minutes of
+> running again; `POST /reset` is quicker. Halts of 20 s were fine.
 
 First install on the ESP32 (MicroPython 1.29 or later) over USB:
 

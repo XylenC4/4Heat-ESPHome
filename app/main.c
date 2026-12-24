@@ -15,6 +15,7 @@
 #include "stove.h"
 #include "stove_link.h"
 #include "led.h"
+#include "linkcheck.h"
 #include "wdt.h"
 #include "dbg.h"
 #include "samd21_regs.h"
@@ -174,6 +175,7 @@ static void wifi_cb(uint8 u8MsgType, void *pvMsg)
 		iple = ip[0]|(ip[1]<<8)|(ip[2]<<16)|((uint32_t)ip[3]<<24);
 		MB.ip=iple; MB.state=5;
 		mb_log("sta got ip");
+		link_check_up(((tstrM2MIPConfig *)pvMsg)->u32Gateway);
 		portal_start(0, iple);
 		esphome_start();           /* ESPHome native API on :6053 */
 	} break;
@@ -188,6 +190,7 @@ int main(void)
 	uint32_t t=0;
 
 	mb_init(); MB.d0 = FWVER; mb_log("boot"); MB.state=1;
+	link_check_init();         /* reboot count kept across our own reboots */
 	wdt_init();               /* ~8 s watchdog: auto-reset if we ever hang */
 	nvm_init();
 	stove_init();             /* remembered stove datapoints -> entities at boot */
@@ -239,6 +242,7 @@ int main(void)
 		esphome_tick(g_ms);
 		portal_tick(g_ms);
 		led_tick(g_ms);
+		if (!gApMode) link_check_tick(g_ms);
 #ifdef PIN_BLINK
 		pin_blink_tick(g_ms);
 #endif

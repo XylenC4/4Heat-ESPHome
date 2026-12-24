@@ -32,6 +32,7 @@ SRCS="
  app/led.c
  app/dpinfo.c
  app/ota.c
+ app/linkcheck.c
  $VEND/common/source/nm_common.c
  $VEND/driver/source/nmasic.c
  $VEND/driver/source/nmbus.c
