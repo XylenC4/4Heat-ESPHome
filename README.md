@@ -352,16 +352,17 @@ the ESP32, see above). `build/fw.elf` must match the firmware on the module.
   started in that order), `'portal.c'::gCli` and `'esphome_api.c'::gCli` are
   the servers' client slots (`used`, `s`, `last`), `'portal.c'::gHttp` and
   `'esphome_api.c'::gApi` the listeners.
+- **Stale client slots**: a slot without socket events for 25 s (web) or 90 s
+  (API) is freed, and its socket closed only if the driver still holds it with
+  the slot's `session` (`app/winc_socket.c`). To test, open an idle connection,
+  stop at `led_tick` and set the slot's `last` to `g_ms - 26000` (API:
+  `- 91000`). Measured: the web and the API socket were closed on the next
+  loop; one whose `session` had been changed was left open.
 - **Symbol addresses** for `mww`/`mdw`: always take them from
   `arm-none-eabi-nm build/fw.elf`, never type them by hand.
 
 ### Known issues
 
-- **Closing of stale sockets is not tested on hardware.** A client slot that
-  got no socket event for a while is now closed if the driver still holds the
-  socket with the session id from accept time (`app/winc_socket.c`); before,
-  it was only forgotten, which leaked the socket after a long halt. Triggering
-  it needs a halt over SWD.
 - **`/ota` has no login.** Anyone on the same network can upload firmware.
   Uploads are only checked for being an app image linked for `0x02000`
   (size, stack and reset address); others are rejected with HTTP 400.
