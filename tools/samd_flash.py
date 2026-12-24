@@ -2,7 +2,7 @@
 # Pure module: import and call. Core must be halted while programming.
 import time
 from machine import Pin
-from dumplib import SWD, init
+from dumplib import SWD, init, RST, CLK, DIO
 
 CSW=0x00; TAR=0x04; DRW=0x0C
 DHCSR=0xE000EDF0
@@ -29,8 +29,8 @@ def mem_rd(s,addr):
 
 def attach(halt=True):
     """Deassert /RESET, init SWD, set CSW. Optionally halt the core."""
-    Pin(13,Pin.OUT,value=1); time.sleep_ms(50)
-    s=SWD(9,8); init(s); apw(s,CSW,0x23000012)
+    Pin(RST,Pin.OUT,value=1); time.sleep_ms(50)
+    s=SWD(CLK,DIO); init(s); apw(s,CSW,0x23000012)
     if halt:
         d=None
         for _ in range(400):

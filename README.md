@@ -151,6 +151,20 @@ SWDIO and SWCLK were confirmed by having the firmware toggle them (see
 reading the pins from the ESP32. Only SWDIO, SWCLK, nRESET and GND are needed
 to flash.
 
+`tools/dumplib.py` picks the SWD pins by board, so the same scripts run on
+either ESP32:
+
+| P2 pin     | ESP32-S3 | ESP32-C6 SuperMini |
+|------------|----------|--------------------|
+| 9 · SWDIO  | GPIO8    | GPIO18             |
+| 7 · SWCLK  | GPIO9    | GPIO19             |
+| 1 · nRESET | GPIO13   | GPIO20             |
+| 10 · 3V3   | 3V3      | 3V3                |
+| 2 · GND    | GND      | GND                |
+
+Connect 3V3 only when the ESP32 powers the module; if the module has its own
+supply, leave it off and connect GND only.
+
 > ⚠️ Flashing replaces whatever is currently on the module. Make a full backup
 > of the module's flash first if you want to be able to revert.
 

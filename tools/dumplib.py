@@ -1,6 +1,17 @@
 from machine import Pin
-import time
-SIG=[5,8,9,11,12,13]
+import sys, time
+# SWD host wiring to the module's P2 header, picked by board.
+if 'C6' in sys.implementation._machine:      # ESP32-C6 SuperMini
+    RST, CLK, DIO = 20, 19, 18
+    SIG = [18, 19, 20]
+else:                                         # ESP32-S3 (original setup)
+    RST, CLK, DIO = 13, 9, 8
+    SIG = [5, 8, 9, 11, 12, 13]
+
+def pulse_reset(ms=50):
+    """Pulse the module's nRESET low for `ms` milliseconds."""
+    p = Pin(RST, Pin.OUT, value=1); p.value(0); time.sleep_ms(ms); p.value(1)
+
 class SWD:
     def __init__(s,ck,io):
         s.ck=Pin(ck,Pin.OUT,value=1,drive=Pin.DRIVE_0); s.ion=io
