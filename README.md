@@ -327,6 +327,52 @@ open.
 > ⚠️ Flashing replaces whatever is currently on the module. Make a full backup
 > of the module's flash first if you want to be able to revert.
 
+## Development notes
+
+Recipes used while debugging the firmware over Wi-Fi (OpenOCD + GDB through
+the ESP32, see above). `build/fw.elf` must match the firmware on the module.
+
+- **Debug mailbox** at `0x20007C00` (`app/dbg.h`): magic, state (5 = STA
+  with IP, 3 = setup AP, 4 = connecting), loop tick, last log text at
+  `+0x34`, link check at `+0x94`. Readable while the firmware runs:
+  `curl -o mb.bin "http://4heat-swd/read?key=4Heat&addr=0x20007C00&len=0x98"`.
+- **Force a Wi-Fi link drop** (tests the reconnect path): stop at a safe
+  point outside the Wi-Fi driver, then send the driver's disconnect request.
+  `m2m_wifi_disconnect()` itself is removed by the linker, so call `hif_send`
+  directly:
+
+  ```sh
+  gdb-multiarch -batch build/fw.elf -ex "target extended-remote :3333" \
+    -ex "hbreak led_tick" -ex continue -ex delete \
+    -ex "print hif_send(1, 43, 0, 0, 0, 0, 0)" -ex detach
+  ```
+
+- **Socket tables** (GDB): `gastrSockets[i].bIsUsed` / `.u16SessionID` is the
+  Wi-Fi driver's view (7 TCP sockets: 0 = web listener, 1 = API listener when
+  started in that order), `'portal.c'::gCli` and `'esphome_api.c'::gCli` are
+  the servers' client slots (`used`, `s`, `last`), `'portal.c'::gHttp` and
+  `'esphome_api.c'::gApi` the listeners.
+- **Symbol addresses** for `mww`/`mdw`: always take them from
+  `arm-none-eabi-nm build/fw.elf`, never type them by hand.
+
+### Known issues
+
+- **Stale client slots leak sockets.** `portal_tick()` and `esphome_tick()`
+  free a slot that got no socket event for a while *without* `close()`,
+  because the Wi-Fi chip may have reused the id. Seen after a long halt: the
+  driver still had a socket open that no slot owned. Fix idea: remember the
+  driver's session id (`gastrSockets[s].u16SessionID`) in the slot at accept
+  time, and on reaping call `close()` only if the driver still holds that
+  socket with the same session id.
+- **Wi-Fi chip degrades after a connection flood while the core is
+  halted** (see the halt table above). After resuming, connections complete
+  but the servers never answer; closing sockets 4-6 by force or recreating
+  the web listener did not help, only a reset of the chip does. The link
+  check reboots the module once the chip stops answering pings (~3.5 min
+  after resuming in the test), but does not notice "online, servers dead"
+  by itself.
+- The link check's "no IP for 5 min" reboot path has not been tested.
+
 ## Flash map
 
 | Address   | Region                      |
