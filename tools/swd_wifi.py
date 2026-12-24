@@ -24,6 +24,14 @@
 #   POST /flash?addr=0x2000           write the request body to flash, verify, reset
 #   POST /reset                       pulse nRESET
 #   POST /off                         end the window now
+#   GET  /regs                        core registers (halts for a moment, then
+#                                     resumes; stays halted if it already was)
+#   POST /halt                        stop the core (resumes by itself after
+#                                     HALT_MAX_S, at /off and at window end)
+#   POST /resume                      let the core run again
+#   POST /put?file=swd_wifi.py        replace one of the ESP32's own .py files
+#                                     (syntax-checked, old one kept as .bak)
+#   POST /restart                     restart the ESP32 (to load new files)
 
 import network, socket, time, machine, binascii, struct, os
 from machine import Pin
@@ -40,6 +48,7 @@ CFG_SIZE = 136
 CFG_MAGIC = 0x34484346
 MB = 0x20007C00          # debug mailbox, see app/dbg.h
 KEY = '4Heat'
+HALT_MAX_S = 60          # a /halt resumes by itself after this long
 
 
 def log(*a):
@@ -161,6 +170,17 @@ def reply(c, code, body, ctype='text/plain', length=None):
         c.write(body)
 
 
+def drain(c, hdrs, limit=1 << 20):
+    """Read and drop an unwanted request body, so the error reply arrives
+    instead of a connection reset."""
+    n = min(int(hdrs.get('content-length', '0') or 0), limit)
+    while n > 0:
+        b = c.read(min(1024, n))
+        if not b:
+            break
+        n -= len(b)
+
+
 def num(q, k, default):
     v = q.get(k)
     return default if v is None else int(v, 0)
@@ -213,6 +233,7 @@ def do_flash(c, q, hdrs):
     if total <= 0:
         return reply(c, 411, 'Content-Length required\n')
     if addr % 256 or addr + total > FLASH_SIZE:
+        drain(c, hdrs)
         return reply(c, 400, 'addr must be 256-byte aligned and the image must fit in flash\n')
     log('flash %d bytes at 0x%x' % (total, addr))
     t = time.ticks_ms()
@@ -250,8 +271,162 @@ def do_flash(c, q, hdrs):
         reply(c, 500, 'VERIFY FAILED at 0x%x (crc 0x%08x != 0x%08x), module reset\n' % (addr, vcrc, crc))
 
 
+# ---------- core debug ----------
+
+DHCSR = sf.DHCSR
+DFSR = 0xE000ED30
+ICSR = 0xE000ED04
+REGS = [('r%d' % i, i) for i in range(13)] + [
+    ('sp', 13), ('lr', 14), ('pc', 15), ('xpsr', 16),
+    ('msp', 17), ('psp', 18), ('special', 20)]
+HALTED_AT = None         # ticks_ms of our /halt, None while running
+
+
+def is_halted(s):
+    v = sf.mem_rd(s, DHCSR)
+    return v is not None and bool((v >> 17) & 1)
+
+
+def halt(s):
+    for _ in range(200):
+        sf.mem_wr(s, DHCSR, 0xA05F0003)     # C_DEBUGEN | C_HALT
+        if is_halted(s):
+            return True
+    return False
+
+
+def resume(s):
+    sf.mem_wr(s, DFSR, 0x1F)                # clear the sticky halt reasons
+    sf.mem_wr(s, DHCSR, 0xA05F0000)         # leave debug state, run
+
+
+def reg_rd(s, n):
+    sf.mem_wr(s, sf.DCRSR, n)
+    for _ in range(100):
+        v = sf.mem_rd(s, DHCSR)
+        if v is not None and (v >> 16) & 1:  # S_REGRDY
+            return sf.mem_rd(s, sf.DCRDR)
+    return None
+
+
+def regs_text(s, was_halted):
+    vals = {name: reg_rd(s, n) for name, n in REGS}
+    dfsr = sf.mem_rd(s, DFSR) or 0
+    icsr = sf.mem_rd(s, ICSR) or 0
+    h = lambda v: '????????' if v is None else '%08x' % v
+    out = []
+    for i in range(0, 12, 4):
+        out.append('  '.join('%-3s %s' % (n, h(vals[n])) for n in ('r%d' % j for j in range(i, i + 4))))
+    out.append('r12 %s  sp  %s  lr  %s  pc  %s' % (h(vals['r12']), h(vals['sp']), h(vals['lr']), h(vals['pc'])))
+    sp = vals['special'] or 0
+    xpsr = vals['xpsr'] or 0
+    flags = ''.join(c if xpsr & (1 << b) else '-' for c, b in (('N', 31), ('Z', 30), ('C', 29), ('V', 28)))
+    out.append('xpsr %s (%s, exception %d)  msp %s  psp %s' % (h(vals['xpsr']), flags, xpsr & 0x3F, h(vals['msp']), h(vals['psp'])))
+    out.append('primask %d  control %d  icsr %08x (active %d, pending %d)' % (
+        sp & 1, (sp >> 24) & 3, icsr, icsr & 0x3F, (icsr >> 12) & 0x3F))
+    why = [n for n, b in (('halt request', 0), ('bkpt', 1), ('dwt', 2), ('vector catch', 3), ('external', 4)) if dfsr & (1 << b)]
+    out.append('halt reason: %s' % (', '.join(why) or 'none'))
+    out.append('core: ' + ('stays halted (POST /resume to run)' if was_halted else 'halted for the read, running again'))
+    return '\n'.join(out) + '\n'
+
+
+def do_regs(c):
+    s = sf.attach(halt=False)
+    try:
+        was = is_halted(s)
+        if not was and not halt(s):
+            return reply(c, 500, 'core did not halt\n')
+        try:
+            txt = regs_text(s, was)
+        finally:
+            if not was:
+                resume(s)
+    finally:
+        release()
+    reply(c, 200, txt)
+
+
+def do_halt(c):
+    global HALTED_AT
+    s = sf.attach(halt=False)
+    try:
+        ok = halt(s)
+        txt = regs_text(s, True) if ok else ''
+    finally:
+        release()
+    if not ok:
+        return reply(c, 500, 'core did not halt\n')
+    HALTED_AT = time.ticks_ms()
+    reply(c, 200, 'halted (resumes by itself in %d s)\n%s' % (HALT_MAX_S, txt))
+
+
+def do_resume():
+    """Let the core run. Safe to call when it is already running."""
+    global HALTED_AT
+    HALTED_AT = None
+    s = sf.attach(halt=False)
+    try:
+        if is_halted(s):
+            resume(s)
+            return True
+        return False
+    finally:
+        release()
+
+
+# ---------- updating the ESP32's own files ----------
+
+PUT_MAX = 64 * 1024
+
+
+def do_put(c, q, hdrs):
+    name = q.get('file', '')
+    if not name.endswith('.py') or '/' in name or name.startswith('.') or len(name) > 32:
+        drain(c, hdrs)
+        return reply(c, 400, 'file must be a plain .py name, e.g. swd_wifi.py\n')
+    total = int(hdrs.get('content-length', '-1'))
+    if total <= 0 or total > PUT_MAX:
+        drain(c, hdrs)
+        return reply(c, 411, 'Content-Length required, at most %d bytes\n' % PUT_MAX)
+    tmp = name + '.new'
+    crc = 0
+    done = 0
+    with open(tmp, 'wb') as f:
+        while done < total:
+            b = c.read(min(1024, total - done))
+            if not b:
+                break
+            f.write(b)
+            crc = binascii.crc32(b, crc)
+            done += len(b)
+    if done != total:
+        os.remove(tmp)
+        return reply(c, 400, 'upload ended early at %d of %d bytes\n' % (done, total))
+    try:
+        with open(tmp) as f:
+            compile(f.read(), name, 'exec')
+    except NameError:
+        pass                          # firmware built without compile()
+    except Exception as e:
+        os.remove(tmp)
+        return reply(c, 400, 'not saved, syntax error: %s\n' % e)
+    try:
+        os.remove(name + '.bak')
+    except OSError:
+        pass
+    try:
+        os.rename(name, name + '.bak')
+    except OSError:
+        pass                          # new file
+    os.rename(tmp, name)
+    log('updated', name, done, 'bytes')
+    reply(c, 200, 'saved %s: %d bytes, crc32 0x%08x (old one kept as %s.bak); '
+                  'POST /restart to load it\n' % (name, done, crc & 0xFFFFFFFF, name))
+
+
 def handle(c, key, left_s):
     """Serve one request. Returns True to end the window."""
+    global HALTED_AT
     line = c.readline()
     if not line:
         return False
@@ -274,6 +449,7 @@ def handle(c, key, left_s):
             k, _, v = kv.partition('=')
             q[k] = v
     if key and q.get('key') != key:
+        drain(c, hdrs)
         reply(c, 403, 'missing or wrong key\n')
         return False
     log(method, path)
@@ -288,16 +464,37 @@ def handle(c, key, left_s):
     elif path == '/reset':
         if method != 'POST':
             return reply(c, 405, 'use POST\n')
+        do_resume()                    # a pin reset may not clear a debug halt
         d.pulse_reset()
         release()
         reply(c, 200, 'module reset\n')
     elif path == '/off':
         if method != 'POST':
             return reply(c, 405, 'use POST\n')
+        do_resume()
         reply(c, 200, 'window closed, Wi-Fi off until the module is reset\n')
         return True
+    elif path in ('/put', '/restart'):
+        if method != 'POST':
+            return reply(c, 405, 'use POST\n')
+        if path == '/put':
+            do_put(c, q, hdrs)
+        else:
+            reply(c, 200, 'restarting the ESP32, back in a few seconds\n')
+            return 'restart'
+    elif path == '/regs' and method == 'GET':
+        do_regs(c)
+    elif path in ('/halt', '/resume'):
+        if method != 'POST':
+            return reply(c, 405, 'use POST\n')
+        if path == '/halt':
+            do_halt(c)
+        else:
+            reply(c, 200, 'core running\n' if do_resume() else 'core was not halted\n')
     else:
-        reply(c, 404, 'endpoints: GET /status, GET /read, POST /flash, POST /reset, POST /off\n')
+        reply(c, 404, 'endpoints: GET /status, GET /read, GET /regs, POST /flash, '
+                      'POST /halt, POST /resume, POST /reset, POST /off, '
+                      'POST /put?file=, POST /restart\n')
     return False
 
 
@@ -310,6 +507,12 @@ def serve(key, boot_ms):
     srv.settimeout(1)
     try:
         while time.ticks_diff(deadline, time.ticks_ms()) > 0:
+            if HALTED_AT is not None and time.ticks_diff(time.ticks_ms(), HALTED_AT) > HALT_MAX_S * 1000:
+                log('halted for %d s, resuming the core' % HALT_MAX_S)
+                try:
+                    do_resume()
+                except Exception as e:
+                    log('resume failed:', e)
             try:
                 c, _ = srv.accept()
             except OSError:
@@ -328,6 +531,12 @@ def serve(key, boot_ms):
             finally:
                 c.close()
                 release()
+            if stop == 'restart':
+                srv.close()
+                if HALTED_AT is not None:
+                    do_resume()
+                time.sleep_ms(200)
+                machine.reset()
             if stop:
                 break
             ext = time.ticks_add(time.ticks_ms(), EXTEND_S * 1000)
@@ -335,6 +544,11 @@ def serve(key, boot_ms):
                 deadline = ext
     finally:
         srv.close()
+        if HALTED_AT is not None:
+            try:
+                do_resume()                 # never leave the module stopped
+            except Exception as e:
+                log('resume failed:', e)
 
 
 def sleep_until_reset():

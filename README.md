@@ -204,17 +204,44 @@ its Wi-Fi password.
 | `GET /status`                             | target IDs, firmware state, IP, last log, time left |
 | `GET /read?addr=0&len=0x40000`            | raw read (default: the whole 256 KiB flash, ~85 s) |
 | `POST /flash?addr=0x2000` + image as body | write, verify, reset (36 KiB app: ~40 s)          |
+| `GET /regs`                               | core registers; halts for the read, then resumes (stays halted if it was) |
+| `POST /halt`                              | stop the core and show its registers              |
+| `POST /resume`                            | let the core run again                            |
 | `POST /reset`                             | pulse nRESET                                      |
 | `POST /off`                               | close the window now                              |
+| `POST /put?file=swd_wifi.py` + file as body | replace one of the ESP32's own `.py` files     |
+| `POST /restart`                           | restart the ESP32 (loads updated files)           |
 
 ```sh
 K=4Heat; E=http://4heat-swd              # or the ESP32's IP
 curl "$E/status?key=$K"
 curl -o backup.bin "$E/read?key=$K"    # full flash backup
 curl --data-binary @build/fw.bin "$E/flash?key=$K&addr=0x2000"
+curl "$E/regs?key=$K"                  # where is the firmware right now?
 ```
 
-Install on the ESP32 (MicroPython 1.29 or later) over USB:
+`/regs` returns r0–r12, sp, lr, pc, xpsr, msp, psp, PRIMASK/CONTROL, the
+active exception and why the core halted. Look up an address with
+`arm-none-eabi-addr2line -f -e build/fw.elf 0x4658`. A halted module is
+offline (Wi-Fi and the stove link stop), but it is not reset: the watchdog
+pauses while the core is halted. A `/halt` resumes by itself after 60 s,
+at `/off` and when the window closes, so the module is never left stopped.
+`/reset` and `/flash` also end a halt.
+
+**Updating the ESP32 over Wi-Fi.** Files sent with `/put` are syntax-checked
+before they replace anything, and the old version is kept as `*.bak`. If an
+updated file still fails to load after `/restart`, `main.py` puts the `.bak`
+files back and restarts, so Wi-Fi access survives a bad update:
+
+```sh
+for f in dumplib.py samd_flash.py swd_wifi.py; do
+  curl --data-binary @tools/$f "$E/put?key=$K&file=$f"
+done
+curl --data-binary @tools/swd_main.py "$E/put?key=$K&file=main.py"
+curl -X POST "$E/restart?key=$K"
+```
+
+First install on the ESP32 (MicroPython 1.29 or later) over USB:
 
 ```sh
 mpremote cp tools/dumplib.py tools/samd_flash.py tools/swd_wifi.py : \
