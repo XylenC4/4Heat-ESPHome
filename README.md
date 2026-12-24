@@ -130,9 +130,10 @@ as a bit-banged SWD host (see `tools/samd_flash.py`): write `boot.bin` at
 
 ### Debug header (P2)
 
-P2 is a standard ARM Cortex 10-pin (2×5, 1.27 mm) SWD header. Pin 1 is next to
-the `+` mark on the silkscreen. The ESP32 column gives the GPIO numbers that
-`tools/` use.
+P2 is a standard ARM Cortex 10-pin (2×5, 1.27 mm) SWD header. With the board
+oriented as in the photo, pin 1 (3V3) is the bottom pad of the right-hand
+column. The `+` printed next to the left-hand column does not mark pin 1. The
+ESP32 column gives the GPIO numbers that `tools/` use.
 
 ![P2 debug header pinout](docs/debug-header.webp)
 
