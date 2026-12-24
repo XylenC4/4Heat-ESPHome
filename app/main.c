@@ -63,6 +63,7 @@ volatile uint8_t g_rescan;        /* set by portal (GET /rescan) */
 volatile uint32_t g_drd __attribute__((section(".noinit")));
 static uint32_t g_ms;
 static uint8_t  g_armed;
+static uint32_t g_srv_ip;         /* IP the STA servers run on, 0 = stopped */
 
 /* Scan for nearby networks (STA interface) and cache them, before AP is up. */
 static void scan_and_wait(void)
@@ -148,7 +149,13 @@ static void wifi_cb(uint8 u8MsgType, void *pvMsg)
 		if (gApMode) break;                /* AP: client assoc/disassoc - ignore */
 		MB.conn_state = p->u8CurrState;
 		if (p->u8CurrState==M2M_WIFI_CONNECTED) mb_log("sta link up");
-		else { mb_log("sta link down"); start_sta(); }
+		else {
+			/* Close the servers' sockets: opening them again on the next IP
+			   while the old ones existed left port 80 dead after a link drop. */
+			if (g_srv_ip) { portal_stop(); esphome_stop(); g_srv_ip = 0; }
+			mb_log("sta link down");
+			start_sta();
+		}
 	} break;
 	case M2M_WIFI_RESP_SCAN_DONE: {
 		g_scan_total = m2m_wifi_get_num_ap_found();
@@ -176,6 +183,9 @@ static void wifi_cb(uint8 u8MsgType, void *pvMsg)
 		MB.ip=iple; MB.state=5;
 		mb_log("sta got ip");
 		link_check_up(((tstrM2MIPConfig *)pvMsg)->u32Gateway);
+		if (g_srv_ip == iple) break;       /* lease renewed: servers keep running */
+		if (g_srv_ip) { portal_stop(); esphome_stop(); }   /* new IP */
+		g_srv_ip = iple;
 		portal_start(0, iple);
 		esphome_start();           /* ESPHome native API on :6053 */
 	} break;

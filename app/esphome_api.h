@@ -8,6 +8,8 @@
 
 /* Start the API server (call once STA has an IP). */
 void esphome_start(void);
+/* Close the API listener and all clients (link lost). */
+void esphome_stop(void);
 /* True if this socket is the API listener or one of its clients. */
 int  esphome_owns(int8_t sock);
 /* Socket-event handler for API sockets (called by portal_sock_cb). */

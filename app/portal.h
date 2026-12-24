@@ -5,7 +5,7 @@
 /* ap_mode=1 : open SoftAP config portal (DNS catch-all + HTTP form).
    ap_mode=0 : station mode status/OTA server (HTTP only).            */
 void portal_start(uint8_t ap_mode, uint32_t own_ip_le);
-/* Close all portal sockets (before an AP teardown / rescan). */
+/* Close all portal sockets (before an AP teardown / rescan, or link lost). */
 void portal_stop(void);
 /* Registered as the WINC socket callback. */
 void portal_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg);

@@ -566,6 +566,14 @@ void esphome_start(void){
 	mb_log("esphome: api up :6053");
 }
 
+/* Close the listener and all clients (Wi-Fi link lost). esphome_start()
+   opens them again on the next IP. */
+void esphome_stop(void){
+	int i;
+	for (i=0;i<NAPI;i++) if (gCli[i].used) { close(gCli[i].s); cli_free(&gCli[i]); }
+	if (gApi >= 0) { close(gApi); gApi = -1; }
+}
+
 int esphome_owns(int8_t sock){
 	if (gApi>=0 && sock==gApi) return 1;
 	return cli_find(sock) != 0;
