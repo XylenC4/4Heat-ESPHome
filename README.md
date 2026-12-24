@@ -299,11 +299,13 @@ config), and at the end of the window the ESP32 removes any breakpoints and
 watchpoints that are left and lets the core run, so a forgotten debug
 session cannot leave the module stopped or crash it later.
 
-> ⚠️ Keep halts short. After being halted for several minutes the module
-> once dropped off Wi-Fi without a "link down" event: its firmware kept
-> running and reported a connection, but the Wi-Fi chip no longer answered.
-> The link check (see the feature list) now reboots it within ~2 minutes of
-> running again; `POST /reset` is quicker. Halts of 20 s were fine.
+> ⚠️ Keep halts under about 2 minutes. While the core is halted nobody
+> reads the Wi-Fi chip's events, and after about 3 minutes (measured: pings
+> stopped between 170 s and 185 s) the chip drops off the network. Resuming
+> does not bring it back; the firmware still believes it is connected. The
+> link check (see the feature list) then reboots the module: in the test,
+> about 65 s after resuming, back online after about 80 s. `POST /reset` is
+> quicker. Halts of up to 2½ minutes came back without a reboot.
 
 First install on the ESP32 (MicroPython 1.29 or later) over USB:
 
