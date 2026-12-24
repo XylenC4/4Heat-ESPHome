@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Build the custom SAMW25 firmware (flash-resident, app @0x0000 for Stage 1).
+# Build the custom SAMW25 firmware (flash-resident, app @0x2000, after the bootloader).
 set -e
 cd "$(dirname "$0")"
 VEND=vendor/WiFi101/src
 OUT=build
-ORIGIN=${1:-0x00000000}          # flash run/link address
+ORIGIN=${1:-0x00002000}          # flash run/link address
 rm -rf "$OUT"; mkdir -p "$OUT"
 
 # Generate linker script with the requested FLASH origin.
@@ -33,6 +33,7 @@ SRCS="
  app/dpinfo.c
  app/ota.c
  app/linkcheck.c
+ app/winc_socket.c
  $VEND/common/source/nm_common.c
  $VEND/driver/source/nmasic.c
  $VEND/driver/source/nmbus.c
@@ -40,7 +41,6 @@ SRCS="
  $VEND/driver/source/nmdrv.c
  $VEND/driver/source/m2m_hif.c
  $VEND/driver/source/m2m_wifi.c
- $VEND/socket/source/socket.c
  $VEND/spi_flash/source/spi_flash.c
 "
 

@@ -23,6 +23,7 @@
 #include "stove.h"
 #include "portal.h"
 #include "esphome_api.h"
+#include "winc_socket.h"
 #include "stove_link.h"
 #include "led.h"
 #include "dpinfo.h"
@@ -139,6 +140,7 @@ typedef struct {
 	int16_t  list_pos;           /* -1 idle, else next entity to list        */
 	int16_t  state_pos;          /* -1 idle, else next entity for a full dump */
 	uint16_t rxlen, txlen;
+	uint16_t session;            /* driver session id at accept (ids get reused) */
 	uint32_t last;               /* ms of the last socket event (stale-slot reaper) */
 	uint8_t  rx[256];
 	uint8_t  tx[1024];           /* one WINC send(); larger sends get truncated */
@@ -146,7 +148,7 @@ typedef struct {
 
 /* Home Assistant pings every ~20 s, so 60 s without data means the client is
    gone: the recv timeout fires and we close. A slot without any event for
-   longer lost its socket and is freed WITHOUT close() (see portal.c). */
+   longer lost its socket; it is closed only if still ours (see portal.c). */
 #define API_RECV_TMO 60000u
 #define API_STALE_MS 90000u
 
@@ -158,7 +160,7 @@ static uint32_t gNow;           /* ms, updated by esphome_tick() */
 
 /* ---- helpers ---- */
 static apicli_t *cli_find(SOCKET s){ int i; for(i=0;i<NAPI;i++) if(gCli[i].used&&gCli[i].s==s) return &gCli[i]; return 0; }
-static apicli_t *cli_alloc(SOCKET s){ int i; for(i=0;i<NAPI;i++) if(!gCli[i].used){ memset(&gCli[i],0,sizeof(gCli[i])); gCli[i].used=1; gCli[i].s=s; gCli[i].list_pos=-1; gCli[i].state_pos=-1; gCli[i].last=gNow; return &gCli[i]; } return 0; }
+static apicli_t *cli_alloc(SOCKET s){ int i; for(i=0;i<NAPI;i++) if(!gCli[i].used){ memset(&gCli[i],0,sizeof(gCli[i])); gCli[i].used=1; gCli[i].s=s; gCli[i].session=sock_session(s); gCli[i].list_pos=-1; gCli[i].state_pos=-1; gCli[i].last=gNow; return &gCli[i]; } return 0; }
 static void cli_free(apicli_t *c){ c->used=0; }
 void esphome_forget_sock(int8_t sock){ int i; for(i=0;i<NAPI;i++) if(gCli[i].used&&gCli[i].s==sock) gCli[i].used=0; }
 static int  room(apicli_t *c){ return (int)sizeof(c->tx) - (int)c->txlen >= TX_ROOM; }
@@ -646,7 +648,10 @@ void esphome_tick(uint32_t ms){
 	int i, j;
 	gNow = ms;
 	for (i=0;i<NAPI;i++)
-		if (gCli[i].used && ms - gCli[i].last > API_STALE_MS) { gCli[i].used = 0; mb_log("esphome: reaped stale slot"); }
+		if (gCli[i].used && ms - gCli[i].last > API_STALE_MS) {
+			gCli[i].used = 0;
+			mb_log(sock_close_session(gCli[i].s, gCli[i].session) ? "esphome: closed stale socket" : "esphome: reaped stale slot");
+		}
 	if (g_dp_set_changed) {
 		g_dp_set_changed = 0;
 		for (i=0;i<NAPI;i++) if (gCli[i].used) { close(gCli[i].s); cli_free(&gCli[i]); }

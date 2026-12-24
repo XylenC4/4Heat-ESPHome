@@ -7,6 +7,7 @@
 #include "flash_map.h"
 #include "samd21_regs.h"
 #include "dbg.h"
+#include "ota_check.h"
 
 static uint32_t g_off;                    /* bytes flushed to staging */
 static uint32_t g_total;
@@ -32,9 +33,10 @@ static void flush_row(void)
 
 void ota_begin(uint32_t total)
 {
-	g_off = 0; g_fill = 0; g_total = total; g_active = 1;
+	g_off = 0; g_fill = 0; g_total = total;
+	g_active = total != 0 && total <= STAGE_MAX;   /* else: ignore the body */
 	MB.d1 = total;
-	mb_log("ota: begin");
+	mb_log(g_active ? "ota: begin" : "ota: bad size");
 }
 
 void ota_feed(const uint8_t *data, uint32_t n)
@@ -48,12 +50,19 @@ void ota_feed(const uint8_t *data, uint32_t n)
 	MB.d2 = g_off + g_fill;
 }
 
+/* 1 = staged, reboot to apply it; 0 = rejected, nothing changed. */
 int ota_finalize(void)
 {
 	cfg_t c;
 	uint32_t crc;
+	const uint32_t *vt = (const uint32_t *)STAGE_BASE;
 	if (!g_active) return 0;
 	flush_row();
+	if (!ota_image_ok(vt[0], vt[1], g_total)) {
+		g_active = 0;
+		mb_log("ota: not an app image, rejected");
+		return 0;
+	}
 	crc = crc32((const uint8_t *)STAGE_BASE, g_total);
 	cfg_load(&c);
 	c.flags     |= CFG_FLAG_OTA_PENDING;
@@ -70,7 +79,7 @@ const char *ota_http_page(void)
 	return
 	"<h2>Firmware update</h2>"
 	"<p style='font-size:13px;color:#666'>Upload an app image (.bin). The module "
-	"verifies the CRC, then reboots and applies it. If the upload is incomplete it is ignored.</p>"
+	"checks that it is an app image, then reboots and applies it. If the upload is incomplete it is ignored.</p>"
 	"<input type=file id=f accept='.bin'>"
 	"<button onclick='u()'>Upload &amp; apply</button><p id=s></p>"
 	"<p><a href='/'>&larr; Back</a></p>"
@@ -78,6 +87,6 @@ const char *ota_http_page(void)
 	"var r=new FileReader();r.onload=function(){var s=document.getElementById('s');"
 	"s.innerText='Uploading '+f.size+' bytes...';"
 	"fetch('/ota',{method:'POST',body:r.result}).then(x=>x.text())"
-	".then(t=>{s.innerText=t+' \\u2014 rebooting, reconnect in ~15s'})"
+	".then(t=>{s.innerText=t.startsWith('OTA OK')?t+' \\u2014 rebooting, reconnect in ~15s':t})"
 	".catch(e=>{s.innerText='upload failed'})};r.readAsArrayBuffer(f)}</script>";
 }

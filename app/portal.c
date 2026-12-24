@@ -11,6 +11,7 @@
 #include "stove.h"
 #include "stove_link.h"
 #include "dbg.h"
+#include "winc_socket.h"
 
 extern void reboot(void);
 /* set to request a live rescan (handled in main's loop); AP is dropped+rebuilt */
@@ -26,6 +27,7 @@ extern const char *ota_http_page(void);
 #define NCLI 3
 typedef struct {
 	SOCKET  s;
+	uint16_t session;          /* driver session id at accept (ids get reused) */
 	uint8_t used;
 	uint8_t sending;
 	uint8_t reboot_after;
@@ -40,8 +42,8 @@ typedef struct {
 } cli_t;
 
 /* A live client socket always gets an event within the WINC recv timeout
-   (20 s); a slot silent for longer lost its socket (id reused / closed by the
-   WINC) and is freed WITHOUT close(), since the id may belong to someone else. */
+   (20 s); a slot silent for longer lost its socket. It is closed only if the
+   driver still has it open with our session id: the id may be someone else's. */
 #define CLI_STALE_MS 25000u
 
 #define TX_CHUNK 1024          /* max bytes per WINC send() (safe margin) */
@@ -61,7 +63,7 @@ static uint32_t gNow;           /* ms, updated by portal_tick() */
 
 /* ---------- small helpers ---------- */
 static cli_t *cli_find(SOCKET s){ int i; for(i=0;i<NCLI;i++) if(gCli[i].used&&gCli[i].s==s) return &gCli[i]; return 0; }
-static cli_t *cli_alloc(SOCKET s){ int i; for(i=0;i<NCLI;i++) if(!gCli[i].used){ gCli[i].used=1;gCli[i].s=s;gCli[i].blen=0;gCli[i].sending=0;gCli[i].reboot_after=0;gCli[i].rescan_after=0;gCli[i].mode=0;gCli[i].txtotal=0;gCli[i].txsent=0;gCli[i].ota_total=0;gCli[i].ota_written=0;gCli[i].last=gNow; return &gCli[i];} return 0; }
+static cli_t *cli_alloc(SOCKET s){ int i; for(i=0;i<NCLI;i++) if(!gCli[i].used){ gCli[i].used=1;gCli[i].s=s;gCli[i].session=sock_session(s);gCli[i].blen=0;gCli[i].sending=0;gCli[i].reboot_after=0;gCli[i].rescan_after=0;gCli[i].mode=0;gCli[i].txtotal=0;gCli[i].txsent=0;gCli[i].ota_total=0;gCli[i].ota_written=0;gCli[i].last=gNow; return &gCli[i];} return 0; }
 
 void portal_forget_sock(int8_t sock){ int i; for(i=0;i<NCLI;i++) if(gCli[i].used&&gCli[i].s==sock) gCli[i].used=0; }
 
@@ -69,7 +71,10 @@ void portal_tick(uint32_t ms){
 	int i;
 	gNow = ms;
 	for (i=0;i<NCLI;i++)
-		if (gCli[i].used && ms - gCli[i].last > CLI_STALE_MS) { gCli[i].used = 0; mb_log("portal: reaped stale slot"); }
+		if (gCli[i].used && ms - gCli[i].last > CLI_STALE_MS) {
+			gCli[i].used = 0;
+			mb_log(sock_close_session(gCli[i].s, gCli[i].session) ? "portal: closed stale socket" : "portal: reaped stale slot");
+		}
 }
 
 /* start/continue sending c->buf[0..txtotal) in TX_CHUNK pieces */
@@ -79,6 +84,17 @@ static void tx_start(cli_t *c, int n){
 	send(c->s, c->buf, (uint16)chunk, 0);
 }
 static void cli_free(cli_t *c){ c->used=0; }
+
+/* whole OTA body received: check + stage it, tell the client */
+static void ota_reply(cli_t *c){
+	static const char OK[]="HTTP/1.0 200 OK\r\nConnection:close\r\n\r\nOTA OK";
+	static const char BAD[]="HTTP/1.0 400 Bad Request\r\nConnection:close\r\n\r\nRejected: not an app image for this module (build with ./build.sh)";
+	int n;
+	c->reboot_after = ota_finalize();
+	n = c->reboot_after ? sizeof(OK)-1 : sizeof(BAD)-1;
+	memcpy(c->buf, c->reboot_after ? OK : BAD, n); c->sending=1;
+	send(c->s, c->buf, (uint16)n, 0);
+}
 
 static int find_hdr_end(const char *b, int n)
 {
@@ -421,17 +437,18 @@ void portal_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg)
 		case SOCKET_MSG_RECV: {
 			tstrSocketRecvMsg *r=(tstrSocketRecvMsg*)pvMsg;
 			int n, he, bodyhave;
-			static const char OTAOK[]="HTTP/1.0 200 OK\r\nConnection:close\r\n\r\nOTA OK";
-			if (!r || r->s16BufferSize<=0) { close(c->s); cli_free(c); break; }
+			if (!r || r->s16BufferSize<=0) {
+				/* Peer closed/reset: the WINC already freed the socket and may have
+				   reused its id, so close() only on our own timeout (see esphome_api.c). */
+				if (r && r->s16BufferSize == SOCK_ERR_TIMEOUT) close(c->s);
+				cli_free(c); break; }
 			n = r->s16BufferSize;
 
 			if (c->mode==1) {                     /* OTA streaming: recv into buf[0] */
 				ota_feed((const uint8_t*)c->buf, (uint32_t)n);
 				c->ota_written += (uint32_t)n;
 				if (c->ota_written >= c->ota_total) {
-					c->reboot_after = ota_finalize();
-					memcpy(c->buf, OTAOK, sizeof(OTAOK)-1); c->sending=1;
-					send(c->s, c->buf, sizeof(OTAOK)-1, 0);
+					ota_reply(c);
 				} else {
 					recv(c->s, c->buf, sizeof(c->buf)-1, 20000);
 				}
@@ -447,9 +464,7 @@ void portal_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg)
 				bodyhave = c->blen - he;
 				if (bodyhave>0){ ota_feed((const uint8_t*)(c->buf+he),(uint32_t)bodyhave); c->ota_written=(uint32_t)bodyhave; }
 				if (c->ota_written >= c->ota_total) {
-					c->reboot_after = ota_finalize();
-					memcpy(c->buf, OTAOK, sizeof(OTAOK)-1); c->sending=1;
-					send(c->s, c->buf, sizeof(OTAOK)-1, 0);
+					ota_reply(c);
 				} else {
 					recv(c->s, c->buf, sizeof(c->buf)-1, 20000);
 				}

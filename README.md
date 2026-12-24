@@ -125,7 +125,7 @@ Requires `arm-none-eabi-gcc`.
 ```sh
 tools/fetch_driver.sh          # fetch the ATWINC host driver (Arduino WiFi101) into vendor/
 ./build_boot.sh                # -> images/boot.bin   (bootloader @ 0x00000)
-./build.sh 0x00002000          # -> build/fw.bin      (application @ 0x02000)
+./build.sh                     # -> build/fw.bin      (application @ 0x02000)
 ```
 
 ## Flash (SWD)
@@ -357,13 +357,14 @@ the ESP32, see above). `build/fw.elf` must match the firmware on the module.
 
 ### Known issues
 
-- **Stale client slots leak sockets.** `portal_tick()` and `esphome_tick()`
-  free a slot that got no socket event for a while *without* `close()`,
-  because the Wi-Fi chip may have reused the id. Seen after a long halt: the
-  driver still had a socket open that no slot owned. Fix idea: remember the
-  driver's session id (`gastrSockets[s].u16SessionID`) in the slot at accept
-  time, and on reaping call `close()` only if the driver still holds that
-  socket with the same session id.
+- **Closing of stale sockets is not tested on hardware.** A client slot that
+  got no socket event for a while is now closed if the driver still holds the
+  socket with the session id from accept time (`app/winc_socket.c`); before,
+  it was only forgotten, which leaked the socket after a long halt. Triggering
+  it needs a halt over SWD.
+- **`/ota` has no login.** Anyone on the same network can upload firmware.
+  Uploads are only checked for being an app image linked for `0x02000`
+  (size, stack and reset address); others are rejected with HTTP 400.
 - **Wi-Fi chip degrades after a connection flood while the core is
   halted** (see the halt table above). After resuming, connections complete
   but the servers never answer; closing sockets 4-6 by force or recreating
