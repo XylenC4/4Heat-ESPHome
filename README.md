@@ -158,12 +158,71 @@ either ESP32:
 |------------|----------|--------------------|
 | 9 · SWDIO  | GPIO8    | GPIO18             |
 | 7 · SWCLK  | GPIO9    | GPIO19             |
-| 1 · nRESET | GPIO13   | GPIO20             |
+| 1 · nRESET | GPIO13   | GPIO3              |
 | 10 · 3V3   | 3V3      | 3V3                |
 | 2 · GND    | GND      | GND                |
 
-Connect 3V3 only when the ESP32 powers the module; if the module has its own
-supply, leave it off and connect GND only.
+3V3 joins the two boards' supplies: either the ESP32 powers the module (on the
+bench, from USB) or the module powers the ESP32 (built into the case). Never
+have both powered from separate sources with 3V3 connected; when in doubt,
+connect GND only.
+
+### SWD over Wi-Fi (ESP32 inside the case)
+
+With an ESP32-C6 wired to P2 and left inside the case, `tools/swd_wifi.py`
+gives SWD access over Wi-Fi, so the module can be debugged or recovered
+without opening it. The module's firmware does not know about it and runs
+the same with or without the ESP32.
+
+After the ESP32 powers up it:
+
+1. checks the module over SWD (read-only, the module keeps running): the
+   firmware state from its debug mailbox and the Wi-Fi name and password from
+   its flash;
+2. if the module is on its home network, joins that network as `4heat-swd`;
+   if the module is in setup mode, has no Wi-Fi credentials, cannot be read
+   over SWD, or joining fails, opens its own access point **`4Heat-SWD`**
+   (open, the ESP32 is at `192.168.4.1`);
+3. serves the HTTP API below for 5 minutes, kept open as long as it is being
+   used (each request keeps it open for at least 2 more minutes);
+4. turns Wi-Fi off, releases the SWD lines and idles at a low clock
+   (about 10–15 mA), checking every 50 ms whether the module's nRESET went
+   low — press the module's reset button or power-cycle it to open a new
+   window. (Sleep modes are not used: on the C6 they disturbed nRESET or
+   were reset by the chip's watchdog.)
+
+Whenever the ESP32 is not in the middle of a request, SWDIO, SWCLK and nRESET
+are inputs without pulls, the same as nothing being connected.
+
+Every request needs `?key=4Heat` (`KEY` in `tools/swd_wifi.py`). The key is
+public, so it only keeps out accidental requests; anyone on the network who
+knows it gets full control of the module during a window, including reading
+its Wi-Fi password.
+
+| Request                                   | Does                                              |
+|-------------------------------------------|---------------------------------------------------|
+| `GET /status`                             | target IDs, firmware state, IP, last log, time left |
+| `GET /read?addr=0&len=0x40000`            | raw read (default: the whole 256 KiB flash, ~85 s) |
+| `POST /flash?addr=0x2000` + image as body | write, verify, reset (36 KiB app: ~40 s)          |
+| `POST /reset`                             | pulse nRESET                                      |
+| `POST /off`                               | close the window now                              |
+
+```sh
+K=4Heat; E=http://4heat-swd              # or the ESP32's IP
+curl "$E/status?key=$K"
+curl -o backup.bin "$E/read?key=$K"    # full flash backup
+curl --data-binary @build/fw.bin "$E/flash?key=$K&addr=0x2000"
+```
+
+Install on the ESP32 (MicroPython 1.29 or later) over USB:
+
+```sh
+mpremote cp tools/dumplib.py tools/samd_flash.py tools/swd_wifi.py : \
+  + cp tools/swd_main.py :main.py + reset
+```
+
+For maintenance over USB later, press Ctrl-C in the REPL while a window is
+open.
 
 > ⚠️ Flashing replaces whatever is currently on the module. Make a full backup
 > of the module's flash first if you want to be able to revert.

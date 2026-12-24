@@ -2,8 +2,8 @@ from machine import Pin
 import sys, time
 # SWD host wiring to the module's P2 header, picked by board.
 if 'C6' in sys.implementation._machine:      # ESP32-C6 SuperMini
-    RST, CLK, DIO = 20, 19, 18
-    SIG = [18, 19, 20]
+    RST, CLK, DIO = 3, 19, 18
+    SIG = [3, 18, 19]
 else:                                         # ESP32-S3 (original setup)
     RST, CLK, DIO = 13, 9, 8
     SIG = [5, 8, 9, 11, 12, 13]
