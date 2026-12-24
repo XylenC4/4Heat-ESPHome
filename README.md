@@ -299,14 +299,20 @@ config), and at the end of the window the ESP32 removes any breakpoints and
 watchpoints that are left and lets the core run, so a forgotten debug
 session cannot leave the module stopped or crash it later.
 
-> ⚠️ Keep halts short (well under 3 minutes). While the core is halted nobody
-> reads the Wi-Fi chip's events, and after about 3 minutes (measured: pings
-> stopped between 170 s and 185 s) the chip drops off the network. Resuming
-> does not bring it back; the firmware still believes it is connected. The
-> link check (see the feature list) then reboots the module: in the test,
-> about 65 s after resuming, back online after about 80 s. `POST /reset` is
-> quicker. Halts of 20 s came back without a reboot; longer ones short of
-> 3 minutes have not been tested.
+> ⚠️ Keep halts short, and keep other clients away from the module while it
+> is halted. Measured (the Wi-Fi chip keeps accepting TCP connections on its
+> own while the core is halted, but nobody handles them):
+>
+> | Halt  | Traffic to the module during the halt            | After resuming |
+> |-------|--------------------------------------------------|----------------|
+> | 20 s  | normal                                           | fine           |
+> | 2 min | pings only (plus Home Assistant reconnecting)     | fine, web page back after ~7 s |
+> | 2 min | a new TCP connection to ports 80 and 6053 every 10 s | servers dead; Wi-Fi gone ~1.5 min later; link check rebooted it ~3.5 min after resuming |
+> | 5 min | the same TCP connections every 10 s              | Wi-Fi gone after ~3 min of the halt; link check rebooted it ~65 s after resuming |
+>
+> When it does go wrong the firmware still believes it is connected; the
+> link check (see the feature list) only catches it once the Wi-Fi chip has
+> dropped off completely. `POST /reset` is quicker.
 
 First install on the ESP32 (MicroPython 1.29 or later) over USB:
 
