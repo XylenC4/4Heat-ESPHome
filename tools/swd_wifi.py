@@ -1,17 +1,12 @@
 # SWD over Wi-Fi for the 4Heat module. Runs on the ESP32 wired to P2 inside
 # the case (start it from main.py: `import swd_wifi; swd_wifi.main()`).
 #
-# After the ESP32 boots:
-#   1. check the module over SWD (read-only, the module keeps running): its
-#      firmware state from the debug mailbox and its Wi-Fi credentials;
-#   2. if the module is on its home network, join that network as "4heat-swd";
-#      if the module is in setup mode, has no credentials, cannot be read, or
-#      joining fails, open an access point "4Heat-SWD" (open, 192.168.4.1);
-#   3. serve a small HTTP API on port 80 for WINDOW_S seconds, kept open while
+# After the ESP32 boots or the module is reset:
+#   1. open the access point "4Heat-swd" (no password, 192.168.4.1);
+#   2. serve a small HTTP API on port 80 for WINDOW_S seconds, kept open while
 #      it is being used;
-#   4. switch Wi-Fi off, release the SWD lines and idle at a low clock,
-#      checking every 50 ms whether the module's nRESET went low (reset button
-#      or power cycle); then restart. nRESET stays a floating input.
+#   3. switch Wi-Fi off, release the SWD lines and deep sleep until the module
+#      is reset by its button or power (swd_sleep.py, noticed within ~10 s).
 #
 # The module never depends on this: whenever the ESP32 is not in the middle of
 # a request, SWDIO, SWCLK and nRESET are inputs without pulls, the same as
@@ -43,15 +38,12 @@ from machine import Pin
 import dumplib as d
 import samd_flash as sf
 import cmsis_dap
+import swd_sleep
 
 WINDOW_S = 300           # window after boot
 EXTEND_S = 120           # each request keeps the window open at least this long
-HOSTNAME = '4heat-swd'
-AP_SSID = '4Heat-SWD'
+AP_SSID = '4Heat-swd'
 FLASH_SIZE = 0x40000
-CFG_ADDR = 0x3E000       # cfg_t, see app/cfg.h
-CFG_SIZE = 136
-CFG_MAGIC = 0x34484346
 MB = 0x20007C00          # debug mailbox, see app/dbg.h
 KEY = '4Heat'
 HALT_MAX_S = 60          # a /halt resumes by itself after this long
@@ -82,78 +74,6 @@ def read_block(s, addr, n):
             struct.pack_into('<I', out, i, v)
         yield out
         addr += blk
-
-
-def read_creds():
-    s = sf.attach(halt=False)
-    try:
-        raw = b''.join(read_block(s, CFG_ADDR, CFG_SIZE))
-    finally:
-        release()
-    magic, ver, flags = struct.unpack_from('<IHH', raw, 0)
-    crc = struct.unpack_from('<I', raw, 132)[0]
-    if magic != CFG_MAGIC or ver != 1 or binascii.crc32(raw[:132]) != crc:
-        log('module config blank or invalid')
-        return None
-    if not flags & 1:
-        log('module has no Wi-Fi credentials')
-        return None
-    ssid = raw[8:41].split(b'\0')[0].decode()
-    psk = raw[41:106].split(b'\0')[0].decode()
-    return ssid, psk
-
-
-# firmware states in the debug mailbox (app/main.c)
-ST_SETUP, ST_CONNECTING, ST_CONNECTED = 3, 4, 5
-ST_FAIL = (0xE1, 0xE2)
-
-
-def module_state(wait_s=15):
-    """Firmware state from the debug mailbox, or None if it cannot be read
-    or our firmware is not running. Waits for a just-booted module to
-    decide between setup mode and its home network."""
-    t = time.ticks_ms()
-    st = None
-    while True:
-        try:
-            s = sf.attach(halt=False)
-            magic = sf.mem_rd(s, MB)
-            st = sf.mem_rd(s, MB + 4) if magic == 0x53414D57 else None
-        except Exception as e:
-            log('SWD:', e)
-            st = None
-        finally:
-            release()
-        if st in (ST_SETUP, ST_CONNECTING, ST_CONNECTED) or st in ST_FAIL:
-            return st
-        if time.ticks_diff(time.ticks_ms(), t) > wait_s * 1000:
-            return st
-        time.sleep_ms(500)
-
-
-def join(ssid, psk):
-    try:
-        network.hostname(HOSTNAME)
-    except Exception:
-        pass
-    sta = network.WLAN(network.STA_IF)
-    sta.active(True)
-    log('joining', ssid)
-    try:
-        sta.connect(ssid, psk) if psk else sta.connect(ssid)
-    except OSError as e:
-        log('connect error', e)
-    t = time.ticks_ms()
-    while not sta.isconnected() and time.ticks_diff(time.ticks_ms(), t) < 20000:
-        time.sleep_ms(200)
-    if sta.isconnected():
-        try:
-            sta.config(pm=sta.PM_NONE)  # no power save: it adds ~100 ms per reply
-        except Exception:
-            pass
-        return sta.ifconfig()[0]
-    sta.active(False)
-    return None
 
 
 def access_point():
@@ -594,64 +514,27 @@ def serve(key, boot_ms):
 
 
 def sleep_until_reset():
-    """Wi-Fi off, lines released, idle until the module's nRESET goes low.
-    The ESP32 then restarts and opens a new window."""
+    """Wi-Fi off, lines released, deep sleep until the module is reset."""
     for i in (network.STA_IF, network.AP_IF):
         try:
             network.WLAN(i).active(False)
         except Exception:
             pass
     release()
-    try:
-        machine.freq(80000000)       # radio off and slow clock: ~10-15 mA
-    except Exception:
-        pass
-    rst = Pin(d.RST, Pin.IN, None)
-    log('Wi-Fi off, waiting for a module reset')
-    # No sleep modes: deep sleep's wake-up setup drives pulls/holds on the
-    # pin and can keep the module in reset, and light sleep in a loop gets
-    # the C6 reset by its task watchdog. Idling leaves nRESET a plain input.
-    while True:
-        time.sleep_ms(50)
-        if not rst.value():
-            time.sleep_ms(5)
-            if not rst.value():
-                break
-    machine.RTC().memory(b'nreset')     # tell the next boot why it restarted
-    machine.reset()
+    log('Wi-Fi off, deep sleep until a module reset')
+    time.sleep_ms(100)
+    swd_sleep.sleep()
 
 
-def main():
+def main(woke=False):
     global WOKE
     release()
     boot = time.ticks_ms()
-    rtc = machine.RTC()
-    WOKE = 'module reset' if rtc.memory() == b'nreset' else 'ESP32 power-up/reset (cause %d)' % machine.reset_cause()
-    rtc.memory(b'')
+    WOKE = 'module reset' if woke else 'ESP32 power-up/reset (cause %d)' % machine.reset_cause()
+    machine.RTC().memory(b'')
     log('started by', WOKE)
     try:
-        os.remove('wifi.cache')       # left by an earlier version
-    except OSError:
-        pass
-    ip = None
-    try:
-        st = module_state()
-        log('module state', st)
-        if st in (ST_CONNECTING, ST_CONNECTED):
-            cr = None
-            try:
-                cr = read_creds()
-            except Exception as e:
-                log('reading module config failed:', e)
-            finally:
-                release()
-            if cr:
-                ip = join(*cr)
-        if ip:
-            log('ip', ip, 'hostname', HOSTNAME)
-        else:
-            ip = access_point()
-            log('access point', AP_SSID, 'ip', ip)
+        log('access point', AP_SSID, 'ip', access_point())
         serve(KEY, boot)
     except Exception as e:
         log('server error:', e)

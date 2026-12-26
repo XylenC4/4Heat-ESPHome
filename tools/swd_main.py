@@ -3,6 +3,12 @@
 # If a file uploaded with POST /put breaks the import, the previous versions
 # (*.bak) are put back and the ESP32 restarts, so Wi-Fi access survives.
 import os, machine
+woke = False
+try:
+    import swd_sleep
+    woke = swd_sleep.check()     # timer wake-up: usually sleeps again right here
+except Exception as e:
+    print('[swd] sleep check failed:', e)
 try:
     import swd_wifi
 except Exception as e:
@@ -20,4 +26,4 @@ except Exception as e:
         print('[swd] restored .bak files, restarting')
         machine.reset()
     raise
-swd_wifi.main()
+swd_wifi.main(woke)
