@@ -65,7 +65,7 @@
 #define API_VER_MINOR 10
 
 /* firmware version, shown on Home Assistant's device page (DeviceInfo) */
-#define FW_VERSION     "1.9.1"
+#define FW_VERSION     "1.10.1"
 
 #define KEY_BTN_ON     9u      /* datapoint keys have a letter in bits 24..31 */
 #define KEY_BTN_OFF    10u
@@ -249,6 +249,7 @@ static void list_dp(apicli_t *c, pbuf *p, int j){
 	const dpinfo_t *i = dp_info(j);
 	uint32_t key = g_dp[j].key;
 	const char *own = dpname_get(key);
+	if (is_bits(j) && !stove_bit_on(STOVE_BYTE)) return;
 	/* unknown IDs are disabled, unless the user named or chose them */
 	int k = prim_kind(j), off = own || stove_user_set() ? 0 : i ? (i->flags & DPF_DISABLED) != 0 : 1;
 	char oid[12], name[12];
@@ -292,16 +293,20 @@ static void list_dp(apicli_t *c, pbuf *p, int j){
 static void list_bit(apicli_t *c, int j, int b){
 	const dpinfo_t *i = dp_info(j);
 	char oid[24];
-	pbuf p; pb_init(&p, gScratch, sizeof(gScratch));
+	pbuf p;
+	if (!stove_bit_on(b)) return;
+	pb_init(&p, gScratch, sizeof(gScratch));
 	strcpy(oid, i->oid); strcat(oid, "_0"); oid[strlen(oid)-1] = (char)('0' + b);
 	pb_string(&p, 1, oid);
 	pb_fixed32(&p, 2, KEY_BIT(g_dp[j].key, b));
 	pb_string(&p, 3, i->opts[b].text);
-	pb_opt_bool(&p, 7, !(i->min >> b & 1));           /* disabled_by_default */
+	pb_opt_bool(&p, 7, !stove_user_set() && !(i->min >> b & 1));   /* disabled_by_default */
 	enq(c, MT_LIST_BINARY, gScratch, p.len);
 }
 static void send_bit_state(apicli_t *c, int j, int b){
-	pbuf p; pb_init(&p, gScratch, sizeof(gScratch));
+	pbuf p;
+	if (!stove_bit_on(b)) return;
+	pb_init(&p, gScratch, sizeof(gScratch));
 	pb_fixed32(&p, 1, KEY_BIT(g_dp[j].key, b));
 	if (g_dp[j].valid) pb_opt_bool(&p, 2, (uint32_t)g_dp[j].val >> b & 1);
 	else               pb_varint_field(&p, 3, 1);
@@ -415,6 +420,7 @@ static void send_state_idx(apicli_t *c, int idx){
 	{
 		int j = idx - IDX_DP0, k = prim_kind(j);
 		dp_t *d = &g_dp[j];
+		if (is_bits(j) && !stove_bit_on(STOVE_BYTE)) return;
 		if (k == DPK_SENSOR || k == DPK_NUMBER) {
 			pb_fixed32(&p, 1, k == DPK_NUMBER ? d->key | KEY_NUMBER_BIT : d->key);
 			if (d->valid) pb_opt_float(&p, 2, dp_float(j));

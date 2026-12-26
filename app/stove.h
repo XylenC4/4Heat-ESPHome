@@ -45,6 +45,11 @@ int      stove_user_set(void);
 /* text: "+J30070 -B20005 ..." 0 = ok, -1 = syntax or unknown endpoint, -2 = more
    than DP_MAX, -3 = none left */
 int      stove_select(const char *text, int n);
+/* A DPF_BITS datapoint in the set: is its bit b (0..7) or the whole byte
+   (STOVE_BYTE) chosen? In stove_select() "2J30016" adds bit 2, "cJ30016"
+   removes it, "+J30016" and "-J30016" mean the byte. */
+#define STOVE_BYTE 8
+int      stove_bit_on(int b);
 void     stove_select_auto(void);      /* back to an automatic set (adopt it next) */
 int      stove_parse_key(const char *s, uint32_t *key);   /* "J30070" */
 

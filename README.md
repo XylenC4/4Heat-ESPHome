@@ -85,10 +85,11 @@ local, cloud-free setup experience, over-the-air updates, and a native
   Boards that repeat their read-only values under several IDs are recognised;
   only the first of the repeats is read.
 - **Your own names and selection** on `/datapoints` (needs the upload
-  password): filter by all / changed / ESPHome, name an endpoint (128 names,
+  password): name an endpoint (128 names,
   32 bytes each), and choose which ones are offered to ESPHome (1 to 128).
   Every column has a filter (▾ in its heading): text it contains, and the
-  values to show. The box in the first line switches all rows of the current view.
+  values to show. The box beside *ESP* selects all rows of the current view, as many
+  as ESPHome can take (the page says if some were left out), or deselects everything.
   Chosen or named endpoints are enabled in Home Assistant by default. Both
   are kept in flash. Home Assistant is disconnected briefly to read the new
   list. *Automatic selection* goes back to the default choice.
@@ -121,14 +122,24 @@ local, cloud-free setup experience, over-the-air updates, and a native
   `B20182` (the controller's service password, on boards that report it) is
   published as "Service password", disabled by default. The meanings come from
   documentation of other boards and are not yet confirmed on every stove.
-- **Read and write single values** on `/datapoints`: *Read* asks the controller for
-  the value now. *Write* (settings `B…` only, needs the upload password) shows the
+- **Read and write single values** on `/datapoints`: the arrow icon asks the controller
+  for the value now. The pencil icon (settings `B…` only, needs the upload password) shows the
   allowed range, asks for confirmation, and reads the value back. The module itself
   refuses values outside a known range; for the Clima600 that is the stricter one of
   its display and its manual. Settings without a known range can be written too,
   after a warning. Tested on a Clima600
   with positive values, which read back as written; negative values, and whether a
   written value survives a power cut, are not tested yet.
+- **Password on `/datapoints`**: asked for when it is first needed and kept until the
+  page is reloaded. With *Remember* it stays in this browser, unencrypted, until
+  *Forget the password* is clicked.
+- **Save and restore all settings** on `/datapoints`: *Save* reads every setting (`B…`)
+  fresh from the controller into a text file. *Restore* accepts only a complete file from
+  a controller with the same product code, lists the settings that differ, and writes
+  the ticked ones one by one, each read back. Values outside a known range are left
+  out. Restoring has only been tested in simulation so far.
+- **Filter by type** in the ID column of `/datapoints`: parameters, sensors, outputs,
+  unknown values and repeats.
 - **Clima600 heating controller** (Tiemme, product code `SYEVO0000552`) — not a
   stove, so it has a table of its own and is **only read** by Home Assistant: no buttons,
   thermostat or number controls in Home Assistant, and the module refuses every
@@ -140,7 +151,8 @@ local, cloud-free setup experience, over-the-air updates, and a native
   `J30016` holds the relay outputs as bits. They are listed as `J30016.0`–
   `J30016.7` and are on/off sensors in Home Assistant: P1–P6 = bits 0–5 (P3 opens
   and P4 closes the mixer, P6 is the heating pump; P5, burner request, is
-  unconfirmed). The mixer steps last only seconds, so some are missed.
+  unconfirmed). The mixer steps last only seconds, so some are missed. The byte (a
+  number) and each bit can be chosen separately; together they count as one endpoint.
 - **Stove controls** in Home Assistant:
   - a **Stove** thermostat (when the stove reports state + setpoint): Off/Heat
     turns the stove off/on, the target temperature writes the room setpoint,

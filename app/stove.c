@@ -4,13 +4,14 @@
 #include "flash_map.h"
 #include "dbg.h"
 #include "scanlog.h"
+#include "dpinfo.h"
 
 #define DPS_MAGIC  0x32504434u                /* "4DP2" (v2: with board identity) */
 
 typedef struct {
 	uint32_t magic;
 	uint16_t count;
-	uint16_t user;                        /* 1 = chosen by the user */
+	uint16_t user;                        /* bit 0 = chosen by the user, 1..9 = s_off */
 	uint32_t ident;                       /* board identity, 0 = unknown */
 	uint32_t crc;                         /* crc32(keys[0..count)) ^ ident */
 } dps_hdr_t;
@@ -20,6 +21,7 @@ uint16_t g_dp_count;
 volatile uint8_t g_dp_set_changed;
 static uint32_t s_ident;
 static uint8_t  s_user;
+static uint16_t s_off;                    /* DPF_BITS datapoint: bits (8 = the byte) not chosen */
 
 static uint32_t s_img[sizeof(dps_hdr_t) / 4 + DP_MAX];   /* flash image */
 
@@ -38,7 +40,8 @@ void stove_init(void)
 	}
 	g_dp_count = h->count;
 	s_ident = h->ident;
-	s_user = h->user == 1;
+	s_user = h->user & 1u;
+	s_off = h->user >> 1 & 0x1FFu;
 }
 
 uint32_t stove_ident(void) { return s_ident; }
@@ -49,7 +52,7 @@ static void persist(void)
 	uint32_t  *k = s_img + sizeof(dps_hdr_t) / 4;
 	uint16_t i;
 	for (i = 0; i < g_dp_count; i++) k[i] = g_dp[i].key;
-	h->magic = DPS_MAGIC; h->count = g_dp_count; h->user = s_user; h->ident = s_ident;
+	h->magic = DPS_MAGIC; h->count = g_dp_count; h->user = (uint16_t)(s_user | s_off << 1); h->ident = s_ident;
 	h->crc = crc32((const uint8_t *)k, g_dp_count * 4u) ^ s_ident;
 	nvm_program(DPS_BASE, (const uint8_t *)s_img, sizeof(dps_hdr_t) + g_dp_count * 4u);
 }
@@ -70,7 +73,7 @@ void stove_adopt(const uint32_t *keys, uint16_t n, uint32_t ident)
 	uint16_t i;
 	if (n > DP_MAX) n = DP_MAX;
 	if (s_user && ident == s_ident && g_dp_count) return;   /* the user's choice stays */
-	s_user = 0;
+	s_user = 0; s_off = 0;
 	if (n == g_dp_count && ident == s_ident) {
 		for (i = 0; i < n; i++) if (keys[i] != g_dp[i].key) break;
 		if (i == n) return;                    /* same board, same set */
@@ -96,28 +99,63 @@ int stove_parse_key(const char *s, uint32_t *key)
 	return 1;
 }
 
+int stove_bit_on(int b) { return !(s_off >> b & 1u); }
+
+static void dp_insert(uint32_t key)
+{
+	int at;
+	if (g_dp_count >= DP_MAX) return;
+	for (at = g_dp_count; at > 0 && g_dp[at-1].key > key; at--) g_dp[at] = g_dp[at-1];
+	memset(&g_dp[at], 0, sizeof(dp_t));
+	g_dp[at].key = key; g_dp[at].dirty = 1;
+	g_dp_count++;
+}
+
+static void dp_remove(int at)
+{
+	g_dp_count--;
+	memmove(&g_dp[at], &g_dp[at+1], (g_dp_count - (uint32_t)at) * sizeof(dp_t));
+}
+
 int stove_select(const char *t, int n)
 {
 	int pass, i, cnt = g_dp_count;
 	for (pass = 0; pass < 2; pass++) {             /* 0 = check everything, 1 = apply */
+		uint32_t bkey = 0, m = 0;                  /* the DPF_BITS datapoint and what is chosen of it */
 		for (i = 0; i < n; ) {
-			uint32_t key; int at;
-			if (t[i] == ' ' || t[i] == '\n' || t[i] == '\r') { i++; continue; }
-			if (i + 7 > n || (t[i] != '+' && t[i] != '-') || !stove_parse_key(t + i + 1, &key)) return -1;
-			at = stove_find(key);
-			if (!pass) {
-				if (t[i] == '+' && at < 0) { if (scanlog_find(key) < 0) return -1; cnt++; }
-				if (t[i] == '-' && at >= 0) cnt--;
-			} else if (t[i] == '-' && at >= 0) {
-				g_dp_count--;
-				memmove(&g_dp[at], &g_dp[at+1], (g_dp_count - (uint32_t)at) * sizeof(dp_t));
-			} else if (t[i] == '+' && at < 0 && g_dp_count < DP_MAX) {
-				for (at = g_dp_count; at > 0 && g_dp[at-1].key > key; at--) g_dp[at] = g_dp[at-1];
-				memset(&g_dp[at], 0, sizeof(dp_t));
-				g_dp[at].key = key; g_dp[at].dirty = 1;
-				g_dp_count++;
-			}
+			uint32_t key; int at, on, bit = -1;
+			const dpinfo_t *d;
+			char c = t[i];
+			if (c == ' ' || c == '\n' || c == '\r') { i++; continue; }
+			on = c == '+' || (c >= '0' && c <= '7');
+			if (c >= '0' && c <= '7') bit = c - '0';
+			else if (c >= 'a' && c <= 'h') bit = c - 'a';
+			else if (c != '+' && c != '-') return -1;
+			if (i + 7 > n || !stove_parse_key(t + i + 1, &key)) return -1;
 			i += 7;
+			at = stove_find(key);
+			if (!pass && on && at < 0 && scanlog_find(key) < 0) return -1;
+			d = dpinfo_find(key);
+			if (d && (d->flags & DPF_BITS)) {
+				if (!bkey) { bkey = key; m = at < 0 ? 0 : ~(uint32_t)s_off & 0x1FFu; }
+				if (bit < 0) bit = STOVE_BYTE;
+				if (on) m |= 1u << bit; else m &= ~(1u << bit);
+				continue;
+			}
+			if (bit >= 0) return -1;
+			if (on == (at >= 0)) continue;
+			if (!pass) cnt += on ? 1 : -1;
+			else if (on) dp_insert(key);
+			else dp_remove(at);
+		}
+		if (bkey) {
+			int at = stove_find(bkey);
+			if (!pass) cnt += (m != 0) - (at >= 0);
+			else {
+				if (m && at < 0) dp_insert(bkey);
+				if (!m && at >= 0) dp_remove(at);
+				s_off = m ? (uint16_t)(~m & 0x1FFu) : 0;
+			}
 		}
 		if (!pass && cnt > DP_MAX) return -2;
 		if (!pass && cnt < 1) return -3;
@@ -129,7 +167,12 @@ int stove_select(const char *t, int n)
 	return 0;
 }
 
-void stove_select_auto(void) { s_user = 0; persist(); }
+void stove_select_auto(void)
+{
+	if (s_off) g_dp_set_changed = 1;
+	s_user = 0; s_off = 0;
+	persist();
+}
 
 void stove_set_value(int idx, uint8_t valid, int32_t val)
 {
