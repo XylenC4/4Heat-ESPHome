@@ -216,6 +216,8 @@ void join_start(const char *ssid, const char *psk, uint8_t sec)
 	scan();
 }
 
+const char *join_ssid(void) { return s_ssid ? s_ssid : ""; }
+
 void join_scan_ap(const char *ssid, const uint8_t *mac, uint8_t ch, int8_t rssi)
 {
 	int i;

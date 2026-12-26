@@ -36,6 +36,7 @@ extern int8_t    g_ap_rssi;
 extern uint8_t   g_ap_dns;         /* its DNS server answered */
 
 void join_start(const char *ssid, const char *psk, uint8_t sec);
+const char *join_ssid(void);
 void join_tick(uint32_t ms);
 /* events from the Wi-Fi driver */
 void join_scan_ap(const char *ssid, const uint8_t *mac, uint8_t ch, int8_t rssi);

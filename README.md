@@ -16,10 +16,11 @@ local, cloud-free setup experience, over-the-air updates, and a native
   access points of the same name. Three scans are merged, then the access
   points are tried from strongest to weakest; the first where the DNS server
   answers is used, or the strongest that gave an IP if DNS answers nowhere.
-  - A fixed access point (MAC address) can be set on `/wifi-ap` (needs the
-    upload password) or in the setup portal. If it can't be joined in 3
+  - A fixed access point (MAC address) can be picked on `/wifi` (needs the upload
+    password) or in the setup portal. Both list each network once as
+    *Automatic* (all its access points) and the single access points below. If it can't be joined in 3
     rounds, all are tried again.
-  - `/wifi` lists every network found before the last connect (2.4 GHz only).
+  - `/wifi` also shows every other network found before the last connect (2.4 GHz only).
   - No connection within 5 min: reboot, which also resets the Wi-Fi chip.
 - **Web firmware update** (`/update`) — upload an app image; it is CRC-verified,
   staged, and applied by a small resident bootloader. Power-fail safe (an

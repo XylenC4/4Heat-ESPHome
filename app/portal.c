@@ -219,6 +219,57 @@ static int iapp(char *b, int n, int max, int v){
 	return n;
 }
 
+static int macapp(char *b, int n, int max, const uint8_t *m)
+{
+	static const char h[] = "0123456789abcdef";
+	char t[18]; int i;
+	for (i=0;i<6;i++) { t[i*3]=h[m[i]>>4]; t[i*3+1]=h[m[i]&15]; t[i*3+2]= i<5 ? ':' : 0; }
+	return sapp(b,n,max,t);
+}
+
+/* network names come from strangers' access points: escape them */
+static int happ(char *b, int n, int max, const char *s)
+{
+	char t[8];
+	for (; *s; s++) {
+		t[0]=*s; t[1]=0;
+		n=sapp(b,n,max, *s=='<' ? "&lt;" : *s=='>' ? "&gt;" : *s=='&' ? "&amp;" : *s=='"' ? "&quot;" : t);
+	}
+	return n;
+}
+
+/* Dropdown entry for g_nets[i]. aps > 0: the whole network ("0" + name),
+   aps = 0: only this access point ("1" + MAC + name). */
+static int net_option(char *b, int n, int max, int i, int aps)
+{
+	char o[520];
+	int k=0, m=sizeof(o);
+	k=sapp(o,k,m,"<option value=\"");
+	if (!aps) { k=sapp(o,k,m,"1"); k=macapp(o,k,m,g_nets[i].mac); } else k=sapp(o,k,m,"0");
+	k=happ(o,k,m,g_nets[i].ssid);
+	k=sapp(o,k,m,"\">");
+	k=happ(o,k,m,g_nets[i].ssid);
+	if (aps > 1) { k=sapp(o,k,m," - Automatic, "); k=iapp(o,k,m,aps); k=sapp(o,k,m," access points"); }
+	if (!aps) { k=sapp(o,k,m," - "); k=macapp(o,k,m,g_nets[i].mac); }
+	k=sapp(o,k,m," ("); k=iapp(o,k,m,g_nets[i].rssi); k=sapp(o,k,m," dBm)");
+	if (g_nets[i].auth != 1) k=sapp(o,k,m," \xF0\x9F\x94\x92");  /* lock emoji */
+	k=sapp(o,k,m,"</option>");
+	o[k]=0;
+	return n + k < max - PAGE_TAIL_RESERVE ? sapp(b,n,max,o) : n;   /* keep room for the form tail */
+}
+
+/* access points with the name of g_nets[i]; 0 if i is not the strongest of them */
+static int net_group(int i)
+{
+	int j, c=0;
+	for (j=0;j<g_net_count;j++) {
+		if (strcmp(g_nets[j].ssid, g_nets[i].ssid)) continue;
+		if (g_nets[j].rssi > g_nets[i].rssi || (g_nets[j].rssi == g_nets[i].rssi && j < i)) return 0;
+		c++;
+	}
+	return c;
+}
+
 static int page_setup(char *b, int max)
 {
 	int n=0, i;
@@ -226,25 +277,21 @@ static int page_setup(char *b, int max)
 	n=sapp(b,n,max,HEAD);
 	n=sapp(b,n,max,"<h2>4Heat Wi-Fi Setup</h2><form method=POST action=/save>"
 	               "<label>Network</label>"
-	               "<select id=sel onchange='if(sel.value)ssid.value=sel.value'>"
+	               "<select id=sel onchange=\"var v=sel.value,f=v[0]=='1';if(v){ssid.value=v.slice(f?18:1);ap.value=f?v.slice(1,18):''}\">"
 	               "<option value=''>");
 	n=sapp(b,n,max, g_net_count ? "-- choose a network --" : "-- no networks found --");
 	n=sapp(b,n,max,"</option>");
-	for (i=0; i<g_net_count && n < max - PAGE_TAIL_RESERVE; i++){  /* reserve room for the form tail */
-		n=sapp(b,n,max,"<option value=\"");
-		n=sapp(b,n,max,g_nets[i].ssid);
-		n=sapp(b,n,max,"\">");
-		n=sapp(b,n,max,g_nets[i].ssid);
-		n=sapp(b,n,max," (");
-		n=iapp(b,n,max,g_nets[i].rssi);
-		n=sapp(b,n,max," dBm)");
-		if (g_nets[i].auth != 1) n=sapp(b,n,max," \xF0\x9F\x94\x92");  /* lock emoji */
-		n=sapp(b,n,max,"</option>");
+	/* every network once (all its access points), then the single access points */
+	for (i=0; i<g_net_count; i++) { int c = net_group(i); if (c) n=net_option(b,n,max,i,c); }
+	for (i=0; i<g_net_count; i++) {
+		int j, c=0;
+		for (j=0;j<g_net_count;j++) c += !strcmp(g_nets[j].ssid, g_nets[i].ssid);
+		if (c > 1) n=net_option(b,n,max,i,0);
 	}
 	n=sapp(b,n,max,"</select>"
 	               "<input id=ssid name=ssid placeholder='SSID' maxlength=32>"
 	               "<input name=psk type=password placeholder='Password (blank = open)' maxlength=63>"
-	               "<input name=ap placeholder='Fixed access point MAC (blank = automatic)' maxlength=17>"
+	               "<input id=ap name=ap placeholder='Fixed access point MAC (blank = automatic)' maxlength=17>"
 	               "<button type=submit>Save &amp; Connect</button></form>"
 	               "<p><a href='/rescan'>&#8635; Rescan networks</a> &middot; "
 	               "<a href='/update'>Firmware update</a></p>");
@@ -436,50 +483,18 @@ static int set_password(cli_t *c, int he)
 	return sapp(c->buf, 0, sizeof(c->buf), r);
 }
 
-static int macapp(char *b, int n, int max, const uint8_t *m)
-{
-	static const char h[] = "0123456789abcdef";
-	char t[18]; int i;
-	for (i=0;i<6;i++) { t[i*3]=h[m[i]>>4]; t[i*3+1]=h[m[i]&15]; t[i*3+2]= i<5 ? ':' : 0; }
-	return sapp(b,n,max,t);
-}
-
-static int page_wifi(char *b, int max)
-{
-	static const char *const res[] = { "", ", no connection", ", no DNS answer", ", DNS ok" };
-	uint8_t pin[6];
-	int n=0, i, pinned = join_pin_get(pin), seen = 0;
-	n=sapp(b,n,max,HDR_HTML);
-	n=sapp(b,n,max,HEAD);
-	n=sapp(b,n,max,"<h2>Wi-Fi access point</h2><p>Connected to ");
-	n=macapp(b,n,max,g_ap_mac); n=sapp(b,n,max,", "); n=iapp(b,n,max,g_ap_rssi);
-	n=sapp(b,n,max,g_ap_dns ? " dBm, DNS ok</p>" : " dBm, no DNS answer</p>");
-	n=sapp(b,n,max,"<select id=a><option value=auto>Automatic (strongest with DNS)</option>");
-	for (i=0;i<g_ap_count;i++) {
-		int me;
-		if (!g_ap[i].ch) continue;             /* not from a scan */
-		me = pinned && !memcmp(pin, g_ap[i].mac, 6);
-		seen |= me;
-		n=sapp(b,n,max,me ? "<option selected value=" : "<option value=");
-		n=macapp(b,n,max,g_ap[i].mac); n=sapp(b,n,max,">"); n=macapp(b,n,max,g_ap[i].mac);
-		n=sapp(b,n,max," ch "); n=iapp(b,n,max,g_ap[i].ch); n=sapp(b,n,max,", "); n=iapp(b,n,max,g_ap[i].rssi);
-		n=sapp(b,n,max," dBm"); n=sapp(b,n,max,res[g_ap[i].res & 3]); n=sapp(b,n,max,"</option>");
-	}
-	if (pinned && !seen) {
-		n=sapp(b,n,max,"<option selected value="); n=macapp(b,n,max,pin); n=sapp(b,n,max,">");
-		n=macapp(b,n,max,pin); n=sapp(b,n,max," (not found)</option>");
-	}
-	n=sapp(b,n,max,"</select><input type=password id=p placeholder='Upload password'>"
-	               "<button onclick=\"fetch('/wifi-ap',{method:'POST',headers:{'X-OTA-Password':p.value,'X-AP':a.value}})"
-	               ".then(r=>r.text()).then(t=>s.innerText=t)\">Save &amp; restart</button><p id=s></p><p><a href='/wifi'>&larr; Back</a></p>");
-	return n;
-}
-
-/* one line per access point found: "mac;channel;dBm;open;ssid" */
+/* "#connected mac;dBm;dns ok;fixed mac or auto;ssid", then one line per access
+   point found: "mac;channel;dBm;open;ssid" */
 static int page_networks(char *b, int max)
 {
+	uint8_t pin[6];
 	int n=0, i;
-	n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nConnection:close\r\n\r\n");
+	n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nConnection:close\r\n\r\n#");
+	n=macapp(b,n,max,g_ap_mac); b[n++]=';';
+	n=iapp(b,n,max,g_ap_rssi); b[n++]=';';
+	n=iapp(b,n,max,g_ap_dns); b[n++]=';';
+	if (join_pin_get(pin)) n=macapp(b,n,max,pin); else n=sapp(b,n,max,"auto");
+	b[n++]=';'; n=sapp(b,n,max,join_ssid()); b[n++]='\n';
 	for (i=0;i<g_net_count;i++) {
 		if (n > max-70) break;
 		n=macapp(b,n,max,g_nets[i].mac); b[n++]=';';
@@ -496,14 +511,21 @@ static int page_netlist(char *b, int max)
 	int n=0;
 	n=sapp(b,n,max,HDR_HTML);
 	n=sapp(b,n,max,HEAD);
-	n=sapp(b,n,max,"<style>table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:3px 6px;border-bottom:1px solid #ddd;text-align:left}</style>"
-	               "<h2>Wi-Fi</h2><p>Networks found before the last connect (2.4 GHz), strongest first.</p>"
-	               "<table><tr><th>Name<th>dBm<th>Ch<th>MAC</tr><tbody id=t></tbody></table><p id=i></p>"
-	               "<p><a href='/wifi-ap'>Choose access point</a></p><p><a href='/'>&larr; Back</a></p>"
-	               "<script>fetch('/networks.txt').then(r=>r.text()).then(x=>{"
-	               "var l=x.split('\\n').filter(y=>y).map(y=>y.split(';')).sort((a,b)=>b[2]-a[2]);"
-	               "l.forEach(r=>{var o=t.insertRow();[r.slice(4).join(';')+(r[3]=='1'?' (open)':''),r[2],r[1],r[0]].forEach(v=>o.insertCell().textContent=v)});"
-	               "i.textContent=l.length+' access points'}).catch(e=>i.textContent='Failed: '+e.message)</script>");
+	/* one selectable row per access point of our network plus "Automatic" for all */
+	n=sapp(b,n,max,"<style>table{width:100%;font-size:14px}td{padding:3px;border-bottom:1px solid #ddd}td input{width:auto}</style>"
+	               "<h2>Wi-Fi</h2><p id=i></p><table id=t></table>"
+	               "<input type=password id=p placeholder='Upload password'><button onclick=v()>Save &amp; restart</button><p id=s></p>"
+	               "<p><a href='/'>&larr; Back</a></p><script>var $=x=>document.getElementById(x),C;"
+	               "function w(k,a){var o=$('t').insertRow(),c=o.insertCell();if(k){var r=document.createElement('input');r.type='radio';r.name='a';r.value=k;r.checked=k==C[3];c.append(r)}"
+	               "a.forEach(x=>o.insertCell().textContent=x)}"
+	               "function v(){var a=document.querySelector('[name=a]:checked');if(a)fetch('/wifi-ap',{method:'POST',headers:{'X-OTA-Password':$('p').value,'X-AP':a.value}}).then(r=>r.text()).then(x=>$('s').textContent=x)}"
+	               "fetch('/networks.txt').then(r=>r.text()).then(x=>{var l=x.trim().split('\\n').map(y=>y.split(';')),g={};C=l.shift();"
+	               "$('i').textContent='Connected to '+C[0].slice(1)+', '+C[1]+' dBm, DNS '+(C[2]=='1'?'ok':'no answer');"
+	               "l.sort((a,b)=>b[2]-a[2]).forEach(r=>{var s=r.slice(4).join(';');(g[s]=g[s]||[]).push(r)});"
+	               "var m=C.slice(4).join(';');g[m]=g[m]||[];"
+	               "Object.keys(g).sort((a,b)=>(b==m)-(a==m)).forEach(s=>{var q=g[s],u=s==m;"
+	               "if(u||q[1])w(u&&'auto',[s+' - Automatic',q.length+' APs',q[0]?q[0][2]+' dBm':'']);"
+	               "q.forEach(r=>w(u&&r[0],[s,r[0]+' ch '+r[1],r[2]+' dBm']))})})</script>");
 	return n;
 }
 
@@ -574,10 +596,8 @@ static void handle_request(cli_t *c)
 		n = set_ap(c, he);
 	} else if (!strncmp(c->buf, "GET /networks.txt", 17)) {
 		n = page_networks(c->buf, sizeof(c->buf));
-	} else if (!gAp && !strncmp(c->buf, "GET /wifi ", 10)) {
+	} else if (!gAp && !strncmp(c->buf, "GET /wifi", 9)) {
 		n = page_netlist(c->buf, sizeof(c->buf));
-	} else if (!gAp && !strncmp(c->buf, "GET /wifi-ap", 12)) {
-		n = page_wifi(c->buf, sizeof(c->buf));
 	} else if (!strncmp(c->buf, "GET /update", 11)) {
 		n = page_update(c->buf, sizeof(c->buf));
 	} else if (gAp && !strncmp(c->buf, "GET /rescan", 11)) {
