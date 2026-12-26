@@ -49,24 +49,36 @@ void ep_list_ready(void)
 
 void ep_list_gone(void) { s_repeats = 0; }
 
+/* which endpoints may be in the log: spares most list rows the search */
+static uint32_t s_has[16];
+static uint32_t has_bit(uint16_t k) { return (k & 255u) | (k & 0x8000u ? 256u : 0u); }
+static void     has_set(uint16_t k) { uint32_t b = has_bit(k); s_has[b >> 5] |= 1u << (b & 31u); }
+
 void ep_init(void)
 {
+	uint32_t i;
 	if (H.magic != EP_MAGIC || H.magic2 != EP_MAGIC || H.n > EP_POOL) {
 		H.magic = H.magic2 = EP_MAGIC;
 		H.n = 0;
 	}
+	for (i = 0; i < H.n; i++) has_set(H.v[i].k);
 	ep_list_ready();
 }
 
 uint32_t ep_canon(uint32_t key)
 {
+	uint32_t id;
 	if (!s_repeats || !scanlog_count() || DP_LETTER(key) != 'J') return key;
-	return DP_KEY('J', J0 + DP_ID(key) % 10000u % 256u);
+	id = DP_ID(key);
+	while (id >= 10000u) id -= 10000u;     /* no hardware division; at most 5 rounds */
+	return DP_KEY('J', J0 + (id & 255u));
 }
 
 static int newest(uint16_t k)
 {
+	uint32_t b = has_bit(k);
 	int i;
+	if (!(s_has[b >> 5] >> (b & 31u) & 1u)) return -1;
 	for (i = (int)H.n - 1; i >= 0; i--) if (H.v[i].k == k) return i;
 	return -1;
 }
@@ -97,6 +109,7 @@ static int add(uint16_t k, int32_t val, uint32_t times, uint32_t changes, uint32
 	if (!make_room(k)) return 0;
 	h = &H.v[H.n++];
 	h->k = k; h->val = val; h->t = t;
+	has_set(k);
 	h->times = (uint16_t)(times > 65535u ? 65535u : times);
 	h->changes = (uint16_t)(changes > 65535u ? 65535u : changes);
 	return 1;

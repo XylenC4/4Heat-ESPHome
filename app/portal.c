@@ -220,9 +220,14 @@ static int sapp(char *b, int n, int max, const char *s){
 	int l=(int)strlen(s); if (n+l < max){ memcpy(b+n,s,l); n+=l; } return n;
 }
 static int iapp(char *b, int n, int max, int v){
-	char t[12]; int k=0, neg=0;
-	if (v<0){ neg=1; v=-v; }
-	do { t[k++]='0'+(v%10); v/=10; } while (v);
+	char t[12]; int k=0, neg=v<0;
+	uint32_t u = neg ? 0u-(uint32_t)v : (uint32_t)v, q;
+	do {            /* u/10 without a division: the M0+ has none, and long lists print thousands of numbers */
+		q = (u>>1) + (u>>2); q += q>>4; q += q>>8; q += q>>16; q >>= 3;
+		u -= q*10u;
+		if (u > 9u) { u -= 10u; q++; }
+		t[k++]=(char)('0'+u); u=q;
+	} while (u);
 	if (neg && n<max) b[n++]='-';
 	while (k && n<max) b[n++]=t[--k];
 	return n;
