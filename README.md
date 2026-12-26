@@ -434,8 +434,14 @@ the ESP32, see above). `build/fw.elf` must match the firmware on the module.
   chip chooses; the module checks the MAC address and tries again.
 - Access point selection was tested on hardware in automatic mode with two
   access points on one channel at about -90 dBm (once it needed about 1:45 min
-  to connect). A fixed MAC, switching between access points and the 5 min
-  reboot were only tested in a simulation.
+  to connect); the reboot after 5 min without a connection has worked there
+  too. A fixed MAC and switching between access points were only tested in a
+  simulation.
+- **Aborted downloads:** when a client drops a page while it is being sent, the
+  Wi-Fi chip gives the socket to the next connection. If that one comes within
+  about 15 ms, the chip puts the unsent piece of the old page before the
+  reply. Later connections are fine (measured from 20 ms on). The firmware
+  cannot prevent this; loading the page again helps.
 - The link check's "no IP for 5 min" reboot path has not been tested.
 
 ## Flash map

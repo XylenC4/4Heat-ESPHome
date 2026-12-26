@@ -63,7 +63,7 @@
 #define API_VER_MINOR 10
 
 /* firmware version, shown on Home Assistant's device page (DeviceInfo) */
-#define FW_VERSION     "1.7.1"
+#define FW_VERSION     "1.7.2"
 
 #define KEY_BTN_ON     9u      /* datapoint keys have a letter in bits 24..31 */
 #define KEY_BTN_OFF    10u
@@ -392,11 +392,12 @@ static void send_state_idx(apicli_t *c, int idx){
 			enq(c, k == DPK_NUMBER ? MT_STATE_NUMBER : MT_STATE_SENSOR, gScratch, p.len);
 		} else {                                      /* text sensor / select */
 			const char *t = d->valid ? dpinfo_text(dp_info(j), d->val) : 0;
-			char code[16];
+			char code[20];
 			pb_fixed32(&p, 1, k == DPK_SELECT ? d->key | KEY_NUMBER_BIT : d->key);
 			if (!t && d->valid && k == DPK_TEXT) {    /* code without text: "Code 35" */
 				uint32_t v = d->val; int n = 5, q = 0; char r[10];
 				memcpy(code, "Code ", 5);
+				if (d->val < 0) { code[n++] = '-'; v = 0u - v; }
 				do { r[q++] = (char)('0' + v % 10u); v /= 10u; } while (v);
 				while (q) code[n++] = r[--q];
 				code[n] = 0; t = code;

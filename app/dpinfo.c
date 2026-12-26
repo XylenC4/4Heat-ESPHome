@@ -27,7 +27,7 @@ static const dpopt_t st_phase[] = {
 	{ 0, "Stabilisation" }, { 1, "Power 1" }, { 2, "Power 2" }, { 3, "Power 3" },
 	{ 4, "Power 4" }, { 5, "Power 5" }, { 6, "Restarting ignition" },
 	{ 7, "Extinguishing" }, { 9, "Modulation" }, { 110, "Off" }, { 120, "Check up" },
-	{ 255, "Ignition" } };
+	{ 255, "Ignition" }, { 0xFFFF, "Ignition" } };   /* 0xFFFF = -1 */
 static const dpopt_t st_onoff[] = { { 0, "Off" }, { 1, "On" } };
 static const dpopt_t st_power[] = {
 	{ 1, "P1" }, { 2, "P2" }, { 3, "P3" }, { 4, "P4" }, { 5, "P5" }, { 6, "P6" }, { 7, "Auto" } };
@@ -100,6 +100,7 @@ const char *dpinfo_text(const dpinfo_t *i, uint32_t code)
 {
 	uint8_t k;
 	if (!i || !i->opts) return 0;
+	if ((int32_t)code < 0 && (int32_t)code >= -32768) code &= 0xFFFFu;
 	for (k = 0; k < i->nopts; k++) if (i->opts[k].code == code) return i->opts[k].text;
 	return 0;
 }
