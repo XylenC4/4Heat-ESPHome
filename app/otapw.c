@@ -17,11 +17,17 @@ int otapw_is_set(void)
 	       crc32((const uint8_t *)STORED, sizeof(otapw_t) - 4) == STORED->crc;
 }
 
+static int is_default(const char *pw, int n)
+{
+	return n == (int)sizeof(OTAPW_DEFAULT) - 1 && !memcmp(pw, OTAPW_DEFAULT, n);
+}
+
 int otapw_check(const char *pw, int n)
 {
 	uint8_t diff = 0;
 	int i;
-	if (n < OTAPW_MIN || n > OTAPW_MAX || !otapw_is_set()) return 0;
+	if (!otapw_is_set()) return is_default(pw, n);
+	if (n < OTAPW_MIN || n > OTAPW_MAX) return 0;
 	for (i = 0; i < OTAPW_MAX; i++)             /* same time wherever it differs */
 		diff |= (uint8_t)(STORED->pw[i] ^ (i < n ? pw[i] : 0));
 	return diff == 0;
@@ -31,6 +37,11 @@ int otapw_set(const char *pw, int n)
 {
 	otapw_t c;
 	int i;
+	if (is_default(pw, n)) {
+		if (otapw_is_set()) nvm_erase_row(OTAPW_BASE);
+		mb_log("ota: default password");
+		return !otapw_is_set();
+	}
 	if (n < OTAPW_MIN || n > OTAPW_MAX) return 0;
 	for (i = 0; i < n; i++) if (pw[i] < 0x21 || pw[i] > 0x7E) return 0;
 	memset(&c, 0, sizeof(c));

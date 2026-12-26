@@ -30,9 +30,11 @@ local, cloud-free setup experience, over-the-air updates, and a native
   staged, and applied by a small resident bootloader. Power-fail safe (an
   interrupted upload is never applied). Files that are not an app image linked
   for `0x02000` are rejected.
-  - Uploads need a **password** (8-32 characters, no spaces). Set it on
-    `/update`; until then uploads are refused. Forgot it? Double-press reset
-    and set a new one on the setup hotspot's *Firmware update* page.
+  - Uploads and writes need a **password**. The default is `4Heat`; set your own on
+    `/update` (8-32 characters, no spaces). Entering `4Heat` as the new password goes
+    back to the default. While it is the default, the start page and `/update` show a
+    warning; nothing is blocked. Forgot it? Double-press reset and set a new one on the setup
+    hotspot's *Firmware update* page.
   - One upload at a time; a second one gets HTTP 409. An upload that goes
     silent is dropped after 20 s.
   - From a shell: `curl -m 20 -H 'X-OTA-Password: ...' --data-binary @build/fw.bin http://<ip>/ota`
@@ -449,8 +451,8 @@ the ESP32, see above). `build/fw.elf` must match the firmware on the module.
 ### Known issues
 
 - **The upload password is only as private as the network.** The web page is
-  plain HTTP, so the password is sent unencrypted, and until one is set anyone
-  on the network can set it. It is stored in plain text in flash, and SWD
+  plain HTTP, so the password is sent unencrypted, and while it is the default
+  anyone on the network can upload firmware and write settings. It is stored in plain text in flash, and SWD
   access (including the ESP32 bridge during its window) bypasses it.
 - Not tested: setting a new password in setup mode without the old one, and
   `POST /save` (Wi-Fi settings) being ignored outside setup mode.

@@ -144,7 +144,6 @@ int portal_ota_busy(void){ int i; for(i=0;i<NCLI;i++) if(gCli[i].used && gCli[i]
 /* May this client upload now? 0 = yes, else the refusal to send. */
 static const char *ota_refusal(const cli_t *c, int he){
 	const char *pw; int i, n;
-	if (!otapw_is_set()) return RESP("403 Forbidden", "Refused: set an upload password on /update first");
 	n = hdr_str(c->buf, he, "X-OTA-Password", &pw);
 	if (!otapw_check(pw, n)) return RESP("401 Unauthorized", "Refused: wrong or missing upload password");
 	for (i=0;i<NCLI;i++)
@@ -377,7 +376,10 @@ static int page_status(char *b, int max)
 	int n=0, i;
 	n=sapp(b,n,max,HDR_HTML);
 	n=sapp(b,n,max,HEAD);
-	n=sapp(b,n,max,"<h2>4Heat module</h2><p>Connected. IP: ");
+	n=sapp(b,n,max,"<h2>4Heat module</h2>");
+	if (!otapw_is_set()) n=sapp(b,n,max,"<p style='border:2px solid #c0392b;border-radius:7px;padding:9px'><b>Default password in use.</b> "
+	                                    "Anyone in your network can change settings and firmware. <a href='/update'>Set your own</a></p>");
+	n=sapp(b,n,max,"<p>Connected. IP: ");
 	for (i=0;i<4;i++){ n=iapp(b,n,max,gIp[i]); if(i<3) n=sapp(b,n,max,"."); }
 	n=sapp(b,n,max,"</p><p>Stove: ");
 	if (g_link_state == LINK_SCAN) {
@@ -653,8 +655,7 @@ static int dp_edit(cli_t *c, int he, int name)
 	int n = c->blen - he, k, cl = hdr_int(c->buf, he, "Content-Length");
 	uint32_t key;
 	int pn = hdr_str(c->buf, he, "X-OTA-Password", &pw);
-	if (!otapw_is_set()) r = RESP("403 Forbidden", "Refused: set an upload password on /update first");
-	else if (!otapw_check(pw, pn)) r = RESP("401 Unauthorized", "Refused: wrong or missing upload password");
+	if (!otapw_check(pw, pn)) r = RESP("401 Unauthorized", "Refused: wrong or missing upload password");
 	else if (portal_ota_busy()) r = RESP("409 Conflict", "Refused: an upload is running");
 	else if (cl < 0 || n < cl) r = RESP("413 Content Too Large", "Too much at once");
 	else if (name == 2) {                          /* write "B20039 12" */
@@ -699,7 +700,7 @@ static int page_update(char *b, int max)
 	int n=0;
 	n=sapp(b,n,max,HDR_HTML);
 	n=sapp(b,n,max,HEAD);
-	if (!otapw_is_set()) n=sapp(b,n,max,"<p><b>No upload password yet:</b> set one below to allow uploads.</p>");
+	if (!otapw_is_set()) n=sapp(b,n,max,"<p><b>The password is still the default " OTAPW_DEFAULT ".</b> Anyone in your network can use it: set your own below.</p>");
 	else if (gAp) n=sapp(b,n,max,"<p>Forgot the password? Just set a new one here.</p>");
 	n=sapp(b,n,max,ota_http_page());
 	return n;
@@ -712,7 +713,7 @@ static int set_password(cli_t *c, int he)
 	const char *pw, *nw, *r;
 	int pn = hdr_str(c->buf, he, "X-OTA-Password", &pw);
 	int nn = hdr_str(c->buf, he, "X-OTA-New", &nw);
-	if (!gAp && otapw_is_set() && !otapw_check(pw, pn))
+	if (!gAp && !otapw_check(pw, pn))
 		r = RESP("401 Unauthorized", "Refused: enter the current password in the upload password field");
 	else if (!otapw_set(nw, nn))
 		r = RESP("400 Bad Request", "Not saved: use 8-32 letters, digits or symbols, no spaces");
@@ -791,8 +792,7 @@ static int set_ap(cli_t *c, int he)
 	int pn = hdr_str(c->buf, he, "X-OTA-Password", &pw);
 	int an = hdr_str(c->buf, he, "X-AP", &ap);
 	int aut = an == 4 && !strncmp(ap, "auto", 4);
-	if (!otapw_is_set()) r = RESP("403 Forbidden", "Refused: set an upload password on /update first");
-	else if (!otapw_check(pw, pn)) r = RESP("401 Unauthorized", "Refused: wrong or missing upload password");
+	if (!otapw_check(pw, pn)) r = RESP("401 Unauthorized", "Refused: wrong or missing upload password");
 	else if (portal_ota_busy()) r = RESP("409 Conflict", "Refused: an upload is running");
 	else if (!aut && !mac_parse(ap, an, mac)) r = RESP("400 Bad Request", "Not a MAC address");
 	else {
