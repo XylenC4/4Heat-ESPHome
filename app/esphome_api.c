@@ -65,7 +65,7 @@
 #define API_VER_MINOR 10
 
 /* firmware version, shown on Home Assistant's device page (DeviceInfo) */
-#define FW_VERSION     "1.10.2"
+#define FW_VERSION     "1.10.4"
 
 #define KEY_BTN_ON     9u      /* datapoint keys have a letter in bits 24..31 */
 #define KEY_BTN_OFF    10u
@@ -146,20 +146,24 @@ typedef struct {
 	SOCKET   s;
 	uint8_t  used, subscribed, busy;
 	uint8_t  closing;            /* close ourselves once the tx queue drained */
+	uint8_t  pinged;             /* we asked "still there?" and wait for any data */
 	int16_t  list_pos;           /* -1 idle, else next entity to list        */
 	int16_t  state_pos;          /* -1 idle, else next entity for a full dump */
 	uint16_t rxlen, txlen;
 	uint16_t session;            /* driver session id at accept (ids get reused) */
 	uint32_t last;               /* ms of the last socket event (stale-slot reaper) */
+	uint32_t txat;               /* ms of the last send() */
 	uint8_t  rx[256];
 	uint8_t  tx[1024];           /* one WINC send(); larger sends get truncated */
 } apicli_t;
 
-/* Home Assistant pings every ~20 s, so 60 s without data means the client is
-   gone: the recv timeout fires and we close. A slot without any event for
+/* Home Assistant pings only after ~20 s without a value from us, so its silence
+   is normal while values change. After 60 s without data we ping; no answer
+   within another 60 s means the client is gone and we close. A slot without any event for
    longer lost its socket; it is closed only if still ours (see portal.c). */
 #define API_RECV_TMO 60000u
 #define API_STALE_MS 90000u
+#define API_SEND_TMO 2000u      /* no SEND event by then: carry on without it */
 
 static apicli_t gCli[NAPI];
 static SOCKET   gApi = -1;
@@ -208,8 +212,8 @@ static void enq(apicli_t *c, uint32_t type, const uint8_t *payload, uint16_t ple
 static void flush(apicli_t *c){
 	if (c->busy || c->txlen==0) return;
 	c->busy = 1;
-	send(c->s, c->tx, c->txlen, 0);
-	c->txlen = 0;
+	c->txat = gNow;
+	if (send(c->s, c->tx, c->txlen, 0) == SOCK_ERR_NO_ERROR) c->txlen = 0;   /* else again after API_SEND_TMO */
 }
 
 /* ---- message builders (into a shared scratch payload) ---- */
@@ -629,6 +633,13 @@ int esphome_owns(int8_t sock){
 	return cli_find(sock) != 0;
 }
 
+static void tx_done(apicli_t *c){
+	c->busy = 0;
+	pump(c);                            /* continue a paced list/state dump */
+	flush(c);
+	if (c->closing && !c->busy && c->txlen == 0) { close(c->s); cli_free(c); }
+}
+
 void esphome_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg){
 	if (sock == gApi){
 		switch (u8Msg){
@@ -666,11 +677,21 @@ void esphome_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg){
 				   WINC already freed the socket and may have handed its id to the
 				   next connection, so a close() now would kill that one. Only our
 				   own timeout leaves the socket open on the WINC side: close it. */
-				if (r && r->s16BufferSize == SOCK_ERR_TIMEOUT) close(c->s);
+				if (r && r->s16BufferSize == SOCK_ERR_TIMEOUT) {
+					if (!c->pinged && room(c)) {
+						c->pinged = 1;
+						enq(c, MT_PING_REQ, gScratch, 0);
+						flush(c);
+						recv(c->s, c->rx + c->rxlen, (uint16)(sizeof(c->rx) - c->rxlen), API_RECV_TMO);
+						break;
+					}
+					close(c->s);
+				}
 				cli_free(c);
 				mb_log("esphome: client gone");
 				break; }
 			/* recv was issued into rx + (old rxlen); new bytes land at rx[rxlen] */
+			c->pinged = 0;
 			c->rxlen += (uint16_t)r->s16BufferSize;
 			parse_frames(c);
 			if (c->rxlen < sizeof(c->rx))
@@ -678,10 +699,7 @@ void esphome_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg){
 			else { close(c->s); cli_free(c); }   /* oversized frame: drop connection */
 			} break;
 		case SOCKET_MSG_SEND:
-			c->busy = 0;
-			pump(c);                            /* continue a paced list/state dump */
-			flush(c);
-			if (c->closing && !c->busy && c->txlen == 0) { close(c->s); cli_free(c); }
+			tx_done(c);
 			break;
 		default: break;
 		}
@@ -695,6 +713,7 @@ static uint32_t gLast, gLastFull;
 void esphome_tick(uint32_t ms){
 	int i, j;
 	gNow = ms;
+	for (i=0;i<NAPI;i++) if (gCli[i].used && gCli[i].busy && ms - gCli[i].txat > API_SEND_TMO) tx_done(&gCli[i]);
 	for (i=0;i<NAPI;i++)
 		if (gCli[i].used && ms - gCli[i].last > API_STALE_MS) {
 			gCli[i].used = 0;

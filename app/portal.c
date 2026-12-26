@@ -52,6 +52,7 @@ typedef struct {
 	uint32_t ota_total;
 	uint32_t ota_written;
 	uint32_t last;             /* ms of the last socket event (stale-slot reaper) */
+	uint32_t txat;             /* ms of the last send() */
 	char    buf[2048];
 } cli_t;
 
@@ -60,6 +61,7 @@ typedef struct {
    driver still has it open with our session id: the id may be someone else's. */
 #define CLI_STALE_MS 25000u
 
+#define CLI_SEND_TMO 2000u     /* no SEND event by then: carry on without it */
 #define TX_CHUNK 1024          /* max bytes per WINC send() (safe margin) */
 /* bytes kept free at the end of the setup page so the form tail
    (</select> + SSID/password inputs + button + links) is ALWAYS emitted,
@@ -82,9 +84,11 @@ static cli_t *cli_alloc(SOCKET s){ int i; for(i=0;i<NCLI;i++) if(!gCli[i].used){
 
 void portal_forget_sock(int8_t sock){ int i; for(i=0;i<NCLI;i++) if(gCli[i].used&&gCli[i].s==sock) gCli[i].used=0; }
 
+static void tx_done(cli_t *c, int ok);
 void portal_tick(uint32_t ms){
 	int i;
 	gNow = ms;
+	for (i=0;i<NCLI;i++) if (gCli[i].used && gCli[i].sending && ms - gCli[i].txat > CLI_SEND_TMO) tx_done(&gCli[i], 0);
 	for (i=0;i<NCLI;i++)
 		if (gCli[i].used && ms - gCli[i].last > CLI_STALE_MS) {
 			gCli[i].used = 0;
@@ -96,11 +100,16 @@ void portal_tick(uint32_t ms){
    the client goes away, the WINC reports it to an open recv(). Without one it
    hands the socket id to the next connection, reports the abort to that one and
    may even send it the piece still in flight. */
+static void tx_next(cli_t *c){
+	int n = c->txtotal - c->txsent;
+	if (n > TX_CHUNK) n = TX_CHUNK;
+	c->txat = gNow;
+	if (send(c->s, (void *)(c->txp + c->txsent), (uint16)n, 0) == SOCK_ERR_NO_ERROR) c->txsent += n;   /* else again after CLI_SEND_TMO */
+}
 static void tx_start_p(cli_t *c, const char *p, int n){
-	int chunk = n>TX_CHUNK ? TX_CHUNK : n;
-	c->sending=1; c->txtotal=n; c->txsent=chunk; c->txp=p;
+	c->sending=1; c->txtotal=n; c->txsent=0; c->txp=p;
 	if (!c->watch) { c->watch=1; recv(c->s, gDrain, sizeof(gDrain), 20000); }
-	send(c->s, (void *)p, (uint16)chunk, 0);
+	tx_next(c);
 }
 static void tx_start(cli_t *c, int n){ tx_start_p(c, c->buf, n); }
 static void cli_free(cli_t *c){ c->used=0; }
@@ -158,13 +167,13 @@ static void ota_reply(cli_t *c){
 	static const char BAD[]="HTTP/1.0 400 Bad Request\r\nConnection:close\r\n\r\nRejected: not an app image for this module (build with ./build.sh)";
 	int n;
 	if (c->mode == 2) {
-		n = resp_put(c->buf, sizeof(c->buf), c->deny); c->sending=1;
+		n = resp_put(c->buf, sizeof(c->buf), c->deny); c->sending=1; c->txat=gNow;
 		send(c->s, c->buf, (uint16)n, 0);
 		return;
 	}
 	c->reboot_after = ota_finalize();
 	n = c->reboot_after ? sizeof(OK)-1 : sizeof(BAD)-1;
-	memcpy(c->buf, c->reboot_after ? OK : BAD, n); c->sending=1;
+	memcpy(c->buf, c->reboot_after ? OK : BAD, n); c->sending=1; c->txat=gNow;
 	send(c->s, c->buf, (uint16)n, 0);
 }
 
@@ -926,6 +935,18 @@ static void dns_reply(tstrSocketRecvMsg *r)
 }
 
 /* ---------- socket callback ---------- */
+/* A piece was sent (ok), failed, or its SEND event is overdue: next piece or close. */
+static void tx_done(cli_t *c, int ok)
+{
+	if (c->txsent < c->txtotal) { tx_next(c); return; }
+	if (c->list >= 0) { tx_start(c, list_fill(c)); return; }   /* next piece of the datapoint list */
+	{ uint8_t rb = c->reboot_after, rs = c->rescan_after;
+	  if (ok) wifilog_web(1);
+	  close(c->s); cli_free(c);
+	  if (rb) { wifilog_ev(WL_REBOOT, 0, 0, WLR_USER); mb_log("reboot after action"); reboot(); }
+	  else if (rs) g_rescan = 1; }
+}
+
 void portal_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg)
 {
 	if (join_sock_cb(sock, u8Msg, pvMsg)) return;
@@ -1033,22 +1054,7 @@ void portal_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg)
 				cli_free(c);                       /* client gone mid-list; no close(), as for recv */
 				break;
 			}
-			if (c->txsent < c->txtotal) {          /* more page chunks to send */
-				int rem = c->txtotal - c->txsent;
-				int chunk = rem > TX_CHUNK ? TX_CHUNK : rem;
-				send(c->s, (void *)(c->txp + c->txsent), (uint16)chunk, 0);
-				c->txsent += chunk;
-				break;
-			}
-			if (c->list >= 0) {                    /* next piece of the datapoint list */
-				tx_start(c, list_fill(c));
-				break;
-			}
-			{ uint8_t rb = c->reboot_after, rs = c->rescan_after;
-			  if (!pvMsg || *(sint16 *)pvMsg >= 0) wifilog_web(1);
-			  close(c->s); cli_free(c);
-			  if (rb) { wifilog_ev(WL_REBOOT, 0, 0, WLR_USER); mb_log("reboot after action"); reboot(); }
-			  else if (rs) g_rescan = 1; }
+			tx_done(c, !pvMsg || *(sint16 *)pvMsg >= 0);
 		} break;
 		default: break;
 		}

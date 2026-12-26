@@ -12,6 +12,7 @@ local, cloud-free setup experience, over-the-air updates, and a native
 - **Wi-Fi setup portal** — open SoftAP + captive portal with a **live network
   scan** (SSID + signal strength), manual SSID entry, and a **rescan** button.
 - **Persistent credentials** in flash, with automatic station reconnect.
+- **Network name** `4Heat-ESPHome` (DHCP hostname) instead of the chip's `WINC-xx-yy`.
 - **Access point selection** (`app/wifi_join.c`) for networks with several
   access points of the same name. Three scans are merged, then the access
   points are tried from strongest to weakest; the first where the DNS server
@@ -57,7 +58,8 @@ local, cloud-free setup experience, over-the-air updates, and a native
     stays connected; new connections wait until it has finished.
   - Robust against dropped connections: a Home Assistant that disappears
     (restart, Wi-Fi loss) is cleaned up without disturbing other connections,
-    silent clients are closed after 60 s, and when both connection slots are
+    clients silent for 60 s are pinged and closed if
+    they do not answer within another 60 s, and when both connection slots are
     taken the oldest one makes room.
 - **Stove serial link** (`app/stove_link.c`) — same port as the original
   module: SERCOM4 USART, PB10 = TX, PB11 = RX, 9600 8N1, half duplex. Every

@@ -259,6 +259,10 @@ int main(void)
 	MB.last_ret=(uint32_t)(int32_t)ret;
 	if (ret!=M2M_SUCCESS){ mb_log("wifi_init FAIL"); MB.state=0xE1; for(;;) winc_irq_poll(); }
 	MB.state=2; mb_log("wifi_init ok");
+	{	/* DHCP hostname, shown by the router; the chip's default is WINC-xx-yy */
+		static const char name[] = "4Heat-ESPHome";
+		if (m2m_wifi_set_device_name((uint8 *)name, sizeof(name) - 1) != M2M_SUCCESS) mb_log("device name FAIL");
+	}
 
 	socketInit();
 	registerSocketCallback((tpfAppSocketCb)portal_sock_cb, 0);
