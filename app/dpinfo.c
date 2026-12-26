@@ -99,6 +99,12 @@ static const dpinfo_t k_info[] = {
    place, or are not on the display, and are concluded from their order. What T1-T5 measure depends
    on the system chosen on the controller; the names are those of system 6. */
 #define UNC " (unconfirmed)"
+/* relay outputs P1-P6 = bits 0-5 of J30016, used as in system 6 */
+static const dpopt_t c6_out[] = {
+	{ 0, "P1 (not used in system 6)" }, { 1, "P2 (not used in system 6)" },
+	{ 2, "P3 mixer opens" }, { 3, "P4 mixer closes" },
+	{ 4, "P5 burner request" UNC }, { 5, "P6 heating pump" },
+	{ 6, "Bit 6 (unknown)" }, { 7, "Bit 7 (unknown)" } };
 static const dpinfo_t k_clima600[] = {
 	{ 20012, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim000", "TIM000 frost protection pump run time", "s", 0, 0,0, 0,0 },
 	{ 20013, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim001", "TIM001 frost protection pump pause", "min", 0, 0,0, 0,0 },
@@ -126,7 +132,7 @@ static const dpinfo_t k_clima600[] = {
 	{ 20095, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim012", "TIM012 anti-legionella interval", "h", 0, 0,0, 0,0 },
 	{ 20098, DPK_SENSOR, DPF_DISABLED|DPF_DIAG|DPF_TEMP, "ths408", "THS408 minimum flow temperature", "°C", 0, 0,0, 0,0 },
 	{ 20099, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "hys408", "HYS408 hysteresis" UNC, "K", 0, 0,0, 0,0 },
-	{ 30016, DPK_SENSOR, DPF_DIAG, "outputs", "Outputs P1-P6 (bits)" UNC, 0, 0, 0,0, 0,0 },
+	{ 30016, DPK_SENSOR, DPF_DISABLED|DPF_DIAG|DPF_BITS, "outputs", "Outputs P1-P6", 0, 0, c6_out,8, 0x3C,0 },
 	{ 30069, DPK_SENSOR, DPF_TEMP, "t1", "T1 outside", "°C", 0, 0,0, 0,0 },
 	{ 30070, DPK_SENSOR, DPF_TEMP, "t2", "T2 buffer bottom", "°C", 0, 0,0, 0,0 },
 	{ 30071, DPK_SENSOR, DPF_TEMP, "t3", "T3 buffer middle", "°C", 0, 0,0, 0,0 },
@@ -156,7 +162,7 @@ const dpinfo_t *dpinfo_find(uint32_t key)
 const char *dpinfo_text(const dpinfo_t *i, uint32_t code)
 {
 	uint8_t k;
-	if (!i || !i->opts) return 0;
+	if (!i || !i->opts || (i->flags & DPF_BITS)) return 0;
 	if ((int32_t)code < 0 && (int32_t)code >= -32768) code &= 0xFFFFu;
 	for (k = 0; k < i->nopts; k++) if (i->opts[k].code == code) return i->opts[k].text;
 	return 0;

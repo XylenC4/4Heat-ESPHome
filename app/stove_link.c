@@ -467,36 +467,52 @@ static void go_poll(void)
 	else go_wait(T_RETRY);
 }
 
+static uint16_t pick_keys(int keep);
+static uint8_t s_picked;            /* selection checked since boot */
+
 static void after_ident(void)
 {
 	s_reident_at = s_now + T_REIDENT;
 	s_mismatch = 0;
 	s_was_absent = 0;
-	if (!s_force_scan && g_dp_count && (s_ident == 0 || s_ident == stove_ident())) go_poll();
-	else go_scan();
+	if (!s_force_scan && g_dp_count && (s_ident == 0 || s_ident == stove_ident())) {
+		if (s_ident && !s_picked && !stove_user_set() && scanlog_count())
+			stove_adopt(s_keys, pick_keys(1), s_ident);   /* a new firmware may know other IDs */
+		s_picked = 1;
+		go_poll();
+	} else go_scan();
 }
 
-/* 0 = in the table of known IDs, 1 = unknown read-only, 2 = unknown setting */
-static int rank(uint32_t key)
+/* Is list entry i worth a place in Home Assistant? 0 = in the table of known
+   IDs, 1 = unknown read-only, 2 = unknown setting, 3 = no. Not offered: IDs
+   that only repeat another one. On a board that is only read also: values that
+   are 0 and never changed, and settings without a name (fewer IDs = each one is
+   read more often). keep: what is in the set already stays. */
+static int rank(uint32_t i, int keep)
 {
-	return dpinfo_find(key) ? 0 : DP_LETTER(key) == 'J' ? 1 : 2;
+	uint32_t key = scanlog_key(i), v;
+	if (dpinfo_find(key)) return 0;
+	if (ep_canon(key) != key) return 3;
+	if (stove_link_board() != BOARD_CLIMA600) return DP_LETTER(key) == 'J' ? 1 : 2;   /* not ..._readonly(): that also looks at the board before */
+	if (DP_LETTER(key) != 'J') return 3;
+	if (ep_changed(key) || (keep && stove_find(key) >= 0)) return 1;
+	{ const scanent_t e = scanlog_get(i); return ep_value(&e, &v) && v ? 1 : 3; }
 }
 
 /* Some boards answer thousands of IDs. Pick up to DP_MAX of the scan list for
    Home Assistant, best rank first; the result stays in ascending key order. */
-static uint16_t pick_keys(void)
+static uint16_t pick_keys(int keep)
 {
-	uint32_t cnt[3] = { 0, 0, 0 }, i, n = scanlog_count(), room = DP_MAX;
+	uint32_t cnt[4] = { 0, 0, 0, 0 }, i, n = scanlog_count(), room = DP_MAX;
 	uint16_t k = 0;
 	int r;
-	for (i = 0; i < n; i++) cnt[rank(scanlog_get(i)->key)]++;
+	for (i = 0; i < n; i++) cnt[rank(i, keep)]++;
+	g_disc_truncated = cnt[0] + cnt[1] + cnt[2] > DP_MAX;
 	for (r = 0; r < 3; r++) { if (cnt[r] > room) cnt[r] = room; room -= cnt[r]; }
 	for (i = 0; i < n; i++) {
-		uint32_t key = scanlog_get(i)->key;
-		r = rank(key);
-		if (cnt[r]) { cnt[r]--; s_keys[k++] = key; }
+		r = rank(i, keep);
+		if (r < 3 && cnt[r]) { cnt[r]--; s_keys[k++] = scanlog_key(i); }
 	}
-	g_disc_truncated = n > k;
 	return k;
 }
 
@@ -504,7 +520,7 @@ int stove_link_autoselect(void)
 {
 	if (!scanlog_count() || g_link_state == LINK_SCAN) return 0;
 	stove_select_auto();
-	stove_adopt(s_keys, pick_keys(), stove_ident());
+	stove_adopt(s_keys, pick_keys(0), stove_ident());
 	return 1;
 }
 
@@ -557,7 +573,7 @@ static void scan_step(void)
 			ep_list_ready();
 			s_watch_i = 0;
 			/* no identity answer this time: a read-only board stays read-only */
-			stove_adopt(s_keys, pick_keys(), s_ident || !stove_link_readonly() ? s_ident : stove_ident());
+			stove_adopt(s_keys, pick_keys(1), s_ident || !stove_link_readonly() ? s_ident : stove_ident());
 			s_was_absent = 0;
 			go_poll();
 			return;

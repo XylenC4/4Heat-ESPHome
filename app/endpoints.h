@@ -19,6 +19,7 @@ void     ep_list_gone(void);                  /* a discovery started */
 void     ep_list_ready(void);                 /* a discovery finished */
 uint32_t ep_canon(uint32_t key);              /* the endpoint this one repeats, or key itself */
 int      ep_value(const scanent_t *e, uint32_t *v);   /* newest value; 0 = not a number */
+int      ep_changed(uint32_t key);            /* its value changed since the log began */
 uint32_t ep_next(uint16_t *i);                /* next endpoint to watch from list index *i, 0 = end */
 void     ep_seen(uint32_t key, int32_t v);    /* the stove answered */
 /* Changed endpoints as text: "id;changes;value,times,seconds ago;..." newest

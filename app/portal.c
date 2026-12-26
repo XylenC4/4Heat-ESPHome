@@ -48,6 +48,7 @@ typedef struct {
 	const char *txp;           /* what is being sent: buf or a constant page */
 	int32_t  list;             /* streamed text: next entry to send, -1 = none */
 	uint8_t  lkind;            /* which: LIST_* */
+	uint8_t  lhead;            /* 1 = header lines still to send */
 	uint32_t ota_total;
 	uint32_t ota_written;
 	uint32_t last;             /* ms of the last socket event (stale-slot reaper) */
@@ -77,7 +78,7 @@ static uint32_t gNow;           /* ms, updated by portal_tick() */
 
 /* ---------- small helpers ---------- */
 static cli_t *cli_find(SOCKET s){ int i; for(i=0;i<NCLI;i++) if(gCli[i].used&&gCli[i].s==s) return &gCli[i]; return 0; }
-static cli_t *cli_alloc(SOCKET s){ int i; for(i=0;i<NCLI;i++) if(!gCli[i].used){ gCli[i].used=1;gCli[i].list=-1;gCli[i].lkind=LIST_DP;gCli[i].s=s;gCli[i].session=sock_session(s);gCli[i].blen=0;gCli[i].sending=0;gCli[i].watch=0;gCli[i].reboot_after=0;gCli[i].rescan_after=0;gCli[i].mode=0;gCli[i].txtotal=0;gCli[i].txsent=0;gCli[i].ota_total=0;gCli[i].ota_written=0;gCli[i].last=gNow; return &gCli[i];} return 0; }
+static cli_t *cli_alloc(SOCKET s){ int i; for(i=0;i<NCLI;i++) if(!gCli[i].used){ gCli[i].used=1;gCli[i].list=-1;gCli[i].lkind=LIST_DP;gCli[i].lhead=0;gCli[i].s=s;gCli[i].session=sock_session(s);gCli[i].blen=0;gCli[i].sending=0;gCli[i].watch=0;gCli[i].reboot_after=0;gCli[i].rescan_after=0;gCli[i].mode=0;gCli[i].txtotal=0;gCli[i].txsent=0;gCli[i].ota_total=0;gCli[i].ota_written=0;gCli[i].last=gNow; return &gCli[i];} return 0; }
 
 void portal_forget_sock(int8_t sock){ int i; for(i=0;i<NCLI;i++) if(gCli[i].used&&gCli[i].s==sock) gCli[i].used=0; }
 
@@ -435,8 +436,10 @@ static int page_stove_txt(char *b, int max)
 }
 
 /* One line per answer of the last discovery: "id;raw;name;readable value;flags",
+   A DPF_BITS datapoint is followed by "J30016.0;1;name;on;b" for each bit.
    flags: e = offered to ESPHome, n = named by the user, =J30070 = repeats that one.
-   Sent in pieces of one buffer each (c->list = next entry). */
+   Sent in pieces of one buffer each (c->list = next entry). First line:
+   "#discovery running;IDs asked;of;user's selection;max. selection;entries". */
 /* LIST_SHORT: "*J30256-30511" stands for rows that only repeat others; the page
    fills them in by the rule of ep_canon() / ep_value(). */
 #define LIST_WORK 512u         /* rows looked at per piece: keeps the main loop going */
@@ -449,16 +452,18 @@ static int list_fill(cli_t *c)
 	uint32_t run = 0;                         /* last key of the open range of repeats */
 	if (c->lkind == LIST_WLOG) return wifilog_fill(b, max, &c->list);
 	if (c->lkind == LIST_CHANGES) return ep_changes_fill(b, max, &c->list);
-	if (c->list == 0) {
+	if (c->list == 0 || c->lhead) {
+		c->lhead = 0;
 		n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nConnection:close\r\n\r\n#");
 		n=iapp(b,n,max,g_link_state==LINK_SCAN); b[n++]=';';
 		n=iapp(b,n,max,g_disc_done); b[n++]=';';
 		n=iapp(b,n,max,g_disc_total); b[n++]=';';
 		n=iapp(b,n,max,stove_user_set()); b[n++]=';';
-		n=iapp(b,n,max,DP_MAX); b[n++]='\n';
+		n=iapp(b,n,max,DP_MAX); b[n++]=';';
+		n=iapp(b,n,max,(int)cnt); b[n++]='\n';
 	}
 	for (; (uint32_t)c->list < cnt && n < max-160 && (uint32_t)c->list < end; c->list++) {
-		const scanent_t *e = scanlog_get((uint32_t)c->list);
+		const scanent_t ent = scanlog_get((uint32_t)c->list), *e = &ent;
 		const dpinfo_t *d = dpinfo_find(e->key);
 		const char *txt = 0;
 		uint32_t v = 0;
@@ -473,6 +478,7 @@ static int list_fill(cli_t *c)
 			continue;
 		}
 		if (run) { n = run_end(b,n,max,run); run = 0; }
+		if (d && (d->flags & DPF_BITS) && n > max-700) break;   /* 9 rows: next piece */
 		b[n++] = DP_LETTER(e->key);
 		n=iapp(b,n,max,(int)DP_ID(e->key)); b[n++]=';';
 		if (num) n=iapp(b,n,max,(int)v);
@@ -496,50 +502,88 @@ static int list_fill(cli_t *c)
 		if (own) b[n++]='n';
 		if (canon != e->key) { b[n++]='='; b[n++]=DP_LETTER(canon); n=iapp(b,n,max,(int)DP_ID(canon)); }
 		b[n++]='\n';
+		if (d && num && (d->flags & DPF_BITS)) for (k=0;k<8;k++) {
+			b[n++] = DP_LETTER(e->key); n=iapp(b,n,max,(int)DP_ID(e->key));
+			b[n++]='.'; b[n++]=(char)('0'+k); b[n++]=';'; b[n++]=(char)('0'+(v>>k&1u)); b[n++]=';';
+			n=sapp(b,n,max,d->opts[k].text); n=sapp(b,n,max, v>>k&1u ? ";on;b\n" : ";off;b\n");
+		}
 	}
 	if (run) n = run_end(b,n,max,run);
 	if ((uint32_t)c->list >= cnt) c->list = -1;      /* that was the last piece */
+	if (!n) b[n++]='\n';                             /* list gone meanwhile: never send 0 bytes */
 	return n;
 }
 
 /* Sent straight from flash (tx_start_p): too big for the buffer. */
 static const char PAGE_DATAPOINTS[] = HDR_HTML_S HEAD_S
 "<style>body{max-width:900px}table{width:100%;border-collapse:collapse}td,th{padding:3px 6px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}"
-"td input{width:auto;margin:3px}.f{display:flex;gap:6px}.f button{background:#999}.f .on{background:#c0392b}.n{cursor:pointer;color:#c0392b}small{color:#777}</style>"
+"td input{width:auto;margin:3px}.f{display:flex;gap:6px}.f button{background:#999}.f .on{background:#c0392b}.n{cursor:pointer;color:#c0392b}small{color:#777}"
+"th{white-space:nowrap}.v{cursor:pointer;color:#999;padding:0 4px}.v.on{color:#c0392b}#m{position:absolute;background:#fff;border:1px solid #999;border-radius:7px;padding:8px;width:250px;box-shadow:0 3px 12px #0004}"
+"#m div{max-height:260px;overflow:auto}#m label{display:block;color:#222}#m label input{width:auto;margin:3px 6px 3px 0}#m .f button{padding:5px}</style>"
 "<h2>Datapoints</h2><p id=i>Loading&hellip;</p>"
 "<div class=f><button id=all>All</button><button id=chg>Changed</button><button id=esp>ESPHome</button></div>"
 "<input id=q placeholder='Search ID, name or value' oninput=draw()>"
 "<input type=password id=w placeholder='Upload password (to save names or the selection)'>"
 "<div class=f><button id=sv class=on onclick=save()>Save ESPHome selection</button><button onclick=auto()>Automatic selection</button></div><p id=s></p>"
-"<table><thead><tr><th>ESP<th>ID<th>Name<th>Value<th>Changes<th>Last values (times seen, since)</thead><tbody id=t></tbody></table><p><a href='/'>&larr; Back</a></p>"
-"<script>var $=x=>document.getElementById(x),R=[],M={},P={},S=[],F='all',MS=x=>$('s').textContent=x;"
+"<table><thead><tr><th>ESP<th>ID<th>Name<th>Value<th>Changes<th>Last values (times seen, since)<tr><td><input type=checkbox id=a onchange=all()><td colspan=5>All shown</thead><tbody id=t></tbody></table><p><a href='/'>&larr; Back</a></p><div id=m hidden></div>"
+"<script>var $=x=>document.getElementById(x),R=[],M={},P={},S=[],V={},Z=[],N=0,H=0,B=0,F='all',o,T,MS=x=>$('s').textContent=x;"   /* N entries received, H rows shown, Z repeats waiting for their value */
 "function post(u,b){return fetch(u,{method:'POST',headers:{'X-OTA-Password':$('w').value},body:b}).then(r=>r.text().then(t=>{MS(t);return r.ok}))}"
 "function ago(s){return s=='-'?'before':s<60?s+' s ago':s<3600?(s/60|0)+' min ago':(s/3600).toFixed(1)+' h ago'}"
 "var esp=r=>r[4][0]=='e',want=r=>r[0]in P?P[r[0]]:esp(r);"
-"function info(n){var c=R.filter(want).length;$('i').textContent=(S[0]=='1'?'Discovery running: '+S[1]+' of '+S[2]+' IDs. ':'')+n+' of '+R.length+' shown. '+Object.keys(M).length+' changed. ESPHome: '+c+' of max. '+S[4]+(S[3]=='1'?' (your selection)':' (automatic)');"
-"$('sv').textContent='Save ESPHome selection'+(Object.keys(P).length?' ('+Object.keys(P).length+' edited)':'')}"
-"function draw(){var q=$('q').value.toLowerCase(),f=document.createDocumentFragment(),n=0;['all','chg','esp'].forEach(x=>$(x).className=x==F?'on':'');"
-"R.forEach(r=>{var c=M[r[0]];if(F=='chg'&&!c||F=='esp'&&!esp(r)&&!want(r)||q&&!r.join(' ').toLowerCase().includes(q))return;n++;"
-"var o=document.createElement('tr'),k=document.createElement('input'),e,a=x=>{e=o.insertCell();e.textContent=x;return e};"
-"k.type='checkbox';k.checked=want(r);k.onchange=()=>{if(k.checked==esp(r))delete P[r[0]];else P[r[0]]=k.checked;info(n)};a('').append(k);"
+"function info(){var c=R.filter(r=>!r.p&&want(r)).length;$('i').textContent=(S[0]=='1'?'Discovery running: '+S[1]+' of '+S[2]+' IDs. ':N<S[5]?'Loading\u2026 ':'')+H+' of '+S[5]+' shown. '+Object.keys(M).length+' changed. ESPHome: '+c+' of max. '+S[4]+(S[3]=='1'?' (your selection)':' (automatic)');"
+"$('sv').textContent='Save ESPHome selection'+(Object.keys(P).length?' ('+Object.keys(P).length+' edited)':'');var v=shown(),w=v.filter(want).length;$('a').checked=w&&w==v.length;$('a').indeterminate=w&&w<v.length}"
+"var shown=()=>R.filter(r=>r.t&&!r.p),pick=(r,v)=>{if(v==esp(r))delete P[r[0]];else P[r[0]]=v};"
+/* the box in the first line: all rows of the current view on or off */
+"function all(){var v=$('a').checked,l=shown(),n=R.filter(r=>!r.p&&(r.t||want(r))).length;if(v&&n>S[4])MS('Not possible: that would be '+n+' endpoints, the maximum is '+S[4]+'. Show fewer with the search or a filter.');"
+"else{MS('');l.forEach(r=>{pick(r,v);r.t.cells[0].firstChild.checked=v})}info()}"
+/* Column filters: X[column] = {q: text it must contain, s: set of values, i: 1 = only
+   those in the set, 0 = all but those}. cv() = text of a column, w = filter to skip. */
+"var X={},cv=(r,c)=>{var u=r.p||r,m=r.p?0:M[r[0]];return c==0?want(u)?'on':'off':c==1?r[0]:c==2?r[2]:c==3?r[3]||r[1]:!m?'':c==4?m[0]:m.slice(1).map(v=>v.split(',')[0]).join(', ')};"
+"function pass(r,w){var q=$('q').value.toLowerCase(),u=r.p||r,c,x;if(F=='chg'&&!M[u[0]]||F=='esp'&&!esp(u)&&!want(u)||q&&!(u[0]+' '+r.join(' ')).toLowerCase().includes(q))return 0;"
+"for(c in X)if(c!=w){x=cv(r,c);if(!x.toLowerCase().includes(X[c].q)||X[c].s.has(x)!=X[c].i)return 0}return 1}"
+"function mark(){document.querySelectorAll('.v').forEach((e,c)=>e.classList.toggle('on',c in X))}"
+"function menu(c,h){var m=$('m'),x=X[c]||{q:'',s:new Set(),i:0},E=(t,p,k)=>{var e=document.createElement(t);if(k)e.textContent=k;p.append(e);return e},t,b,l,"
+"up=()=>{if(x.q||x.i||x.s.size)X[c]=x;else delete X[c];mark();draw()},"
+"ls=()=>{var a=[...new Set(R.filter(r=>pass(r,c)).map(r=>cv(r,c)))].filter(v=>v.toLowerCase().includes(x.q)).sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));l.replaceChildren();"
+"a.slice(0,300).forEach(v=>{var g=E('label',l),k=E('input',g);k.type='checkbox';k.checked=x.s.has(v)==x.i;g.append(v||'(empty)');k.onchange=()=>{if(k.checked==x.i)x.s.add(v);else x.s.delete(v);up()}});if(a.length>300)E('small',l,(a.length-300)+' more: use the search')};"
+"m.replaceChildren();t=E('input',m);t.placeholder='Contains';t.value=x.q;t.oninput=()=>{x.q=t.value.toLowerCase();ls();up()};b=E('p',m);b.className='f';"
+"[['All',0],['None',1],['Clear',2]].forEach(k=>E('button',b,k[0]).onclick=()=>{x.i=k[1]&1;x.s.clear();if(k[1]>1)x.q=t.value='';ls();up()});l=E('div',m);ls();"
+"m.hidden=0;var p=h.getBoundingClientRect();m.style.top=p.bottom+scrollY+'px';m.style.left=Math.max(4,Math.min(p.left,innerWidth-280))+scrollX+'px';m.c=c;t.focus()}"
+"document.querySelectorAll('th').forEach((h,c)=>{var e=document.createElement('span');e.className='v';e.textContent='\u25BE';e.title='Filter';h.append(e);e.onclick=()=>{if(!$('m').hidden&&$('m').c==c)$('m').hidden=1;else menu(c,h)}});"
+"onmousedown=e=>{if(!e.target.closest('#m,.v'))$('m').hidden=1};onkeydown=e=>{if(e.key=='Escape')$('m').hidden=1};"
+"function row(r){var c=M[(r.p||r)[0]];r.t=0;if(!pass(r))return '';if(r.p)c=0;else H++;"
+"var o=r.t=document.createElement('tr'),k=document.createElement('input'),e,a=x=>{e=o.insertCell();e.textContent=x;return e};"
+"k.type='checkbox';k.checked=want(r);k.onchange=()=>{pick(r,k.checked);info()};a('');r.p||e.append(k);"
 "a(r[0]);var m=r[4].split('=')[1];if(m){var z=document.createElement('small');z.textContent=' = '+m;e.append(z)}"
-"a(r[2]||'(name)').className='n';e.onclick=()=>name(r);a(r[3]||r[1]);a(c?c[0]:'');"
-"a(c?c.slice(1).map(v=>{v=v.split(',');return v[0]+' ('+v[1]+'x, '+ago(v[2])+')'}).join(', '):'');f.append(o)});"
-"$('t').replaceChildren(f);info(n)}"
-"function name(r){var x=prompt('Name for '+r[0]+' (empty = default)',r[2]);if(x!==null)post('/dp-name',r[0]+' '+x).then(k=>{if(k)load()})}"
-"function save(){var k=Object.keys(P).sort((a,b)=>P[a]-P[b]);if(!k.length)return MS('Nothing edited');"   /* removals first */
-"if(k.length>150)return MS('Please save at most 150 edits at once');"
-"post('/dp-select',k.map(x=>(P[x]?'+':'-')+x).join('')).then(o=>{if(o){P={};load()}})}"
-"function auto(){if(confirm('Let the module choose the endpoints for ESPHome?'))post('/dp-select','auto').then(o=>{if(o){P={};load()}})}"
-"var get=u=>fetch(u).then(r=>r.text()).then(x=>x.trim().split('\\n'));"
-"function chg(l){M={};l.slice(1).forEach(y=>{y=y.split(';');M[y[0]]=y.slice(1)});"
-"R.forEach(r=>{var c=M[r[0]],v=c&&c[1].split(',')[0];if(c&&v!=r[1]){r[3]=r[3].startsWith(r[1])?v+r[3].slice(r[1].length):'';r[1]=v}})}"
-"function fill(l){var V={},Z=[];R=[];l.forEach(y=>{if(y[0]!='*'){y=y.split(';');V[y[0]]=y[1];R.push(y);return}"
-"var a=y.slice(2).split('-'),i=+a[0],r;for(;i<=a[1];i++){r=[y[1]+i,'','','','=J'+(30000+i%10000%256)];R.push(r);Z.push([r,i])}});"
-"Z.forEach(z=>{var v=V[z[0][4].slice(1)];z[0][1]=z[1]<3e4&&v<0?+v+65536+'':z[1]<4e4?v:z[1]<5e4?(+v).toString(2):v*100+''})}"
-"function load(){return get('/datapoints.txt?short').then(l=>{S=l.shift().slice(1).split(';');fill(l);return get('/changes.txt')}).then(l=>{chg(l);draw()}).catch(e=>$('i').textContent='Failed: '+e.message)}"
-"['all','chg','esp'].forEach(x=>$(x).onclick=()=>{F=x;draw()});load();"
-"setInterval(()=>{if(!document.hidden&&R.length)get('/changes.txt').then(l=>{chg(l);if(F!='all')draw()}).catch(()=>0)},3e4)</script>";
+"a(r[2]||'(name)');if(!r.p){e.className='n';e.onclick=()=>name(r)}a(r[3]||r[1]);a(c?c[0]:'');"
+"a(c?c.slice(1).map(v=>{v=v.split(',');return v[0]+' ('+v[1]+'x, '+ago(v[2])+')'}).join(', '):'');return o}"
+"function draw(){H=0;var f=document.createDocumentFragment();['all','chg','esp'].forEach(x=>$(x).className=x==F?'on':'');R.forEach(r=>f.append(row(r)));$('t').replaceChildren(f);info()}"
+"function name(r){var x=prompt('Name for '+r[0]+' (empty = default)',r[2]);if(x!==null)post('/dp-name',r[0]+' '+x).then(k=>{if(k)load(1)})}"
+"async function save(){var k=Object.keys(P).sort((a,b)=>P[a]-P[b]),n=R.filter(r=>!r.p&&want(r)).length,i;if(!k.length)return MS('Nothing edited');"   /* removals first */
+"if(n<1||n>S[4])return MS('Not saved: '+n+' endpoints selected, 1 to '+S[4]+' are possible');"
+"if(k.length>150)k.splice(150,0,k.shift());"   /* two requests: never remove all in the first */
+"for(i=0;i<k.length;i+=150)if(!await post('/dp-select',k.slice(i,i+150).map(x=>(P[x]?'+':'-')+x).join(''))){if(i)load(1);return}P={};load(1)}"
+"function auto(){if(confirm('Let the module choose the endpoints for ESPHome?'))post('/dp-select','auto').then(o=>{if(o){P={};load(1)}})}"
+/* calls cb with the complete lines as they arrive; a cut last line is dropped */
+"async function get(u,cb){var d=(await fetch(u)).body.getReader(),t=new TextDecoder(),b='',x,l;do{x=await d.read();b+=t.decode(x.value||new Uint8Array(),{stream:!x.done});l=b.split('\\n');b=l.pop();cb(l)}while(!x.done)}"
+"function clear(){R=[];V={};Z=[];N=0}"
+"function chg(l){var z=F=='all'&&!Object.keys(X).length;M={};l.forEach(y=>{y=y.split(';');M[y[0]]=y.slice(1)});"
+"R.forEach(r=>{if(r.p){r[1]=(r.p[1]>>r[0].split('.')[1]&1)+'';r[3]=r[1]>0?'on':'off'}else{var c=M[r[0]],v=c&&c[1].split(',')[0];if(!c)return;if(v!=r[1]){r[3]=r[3].startsWith(r[1])?v+r[3].slice(r[1].length):'';r[1]=v}}"
+"var t=r.t;if(z&&t){r.p||H--;t.replaceWith(row(r))}});z?info():draw()}"
+/* rows of the short list; quiet = the old table stays until all is there */
+"function fill(l,quiet){var n=R.length,f=document.createDocumentFragment();l.forEach(y=>{if(!y)return;if(y[0]!='*'){y=y.split(';');if(y[0].includes('.'))y.p=o;else V[y[0]]=y[1],o=y,N++;R.push(y);return}"
+"var a=y.slice(2).split('-'),i=+a[0],r;for(;i<=a[1];i++,N++){r=[y[1]+i,'','','','=J'+(30000+i%10000%256)];R.push(r);Z.push([r,i])}});"
+"Z=Z.filter(z=>{var v=V[z[0][4].slice(1)],r=z[0];if(v==null)return 1;r[1]=z[1]<3e4&&v<0?+v+65536+'':z[1]<4e4?v:z[1]<5e4?(+v).toString(2):v*100+'';if(!quiet&&r.t)r.t.cells[3].textContent=r[1]});"
+"if(!quiet){for(;n<R.length;n++)f.append(row(R[n]));$('t').append(f);info()}}"
+/* the list from entry N on (all = again from the start), then the changes */
+"async function load(all){if(B){if(all)B=2;return}B=1;clearTimeout(T);var was=S[0],quiet=0,again,k,h;try{if(all){quiet=R.length;clear()}"
+"do{again=0;k=N;h=1;await get('/datapoints.txt?short&from='+N,l=>{if(h&&l.length){h=0;S=l.shift().slice(1).split(';');"
+"if(+S[5]<N){clear();quiet=0;again=1;$('t').replaceChildren();H=0}}if(!again)fill(l,quiet)});"   /* shorter: a new discovery */
+"if(S[0]=='1')was='1';else if(was=='1'){was=0;quiet=1;clear();again=1}else if(N<S[5]&&N>k)again=1}while(again);"   /* finished: once more with the repeats; or cut off: go on */
+"if(quiet)draw();if(S[0]!='1'){k=[];await get('/changes.txt',l=>k.push(...l));chg(k.slice(1))}"
+"}catch(e){if(quiet)draw();$('i').textContent='Failed: '+e.message+'. Trying again\u2026'}all=B==2;B=0;T=setTimeout(tick,all?0:S[0]=='1'||N<S[5]||!S[0]?3e3:3e4,all)}"
+"function tick(all){if(document.hidden)T=setTimeout(tick,3e3,all);else load(all)}"
+"['all','chg','esp'].forEach(x=>$(x).onclick=()=>{F=x;draw()});load()</script>";
 
 /* POST /dp-name "J30070 name" and POST /dp-select "+J30070-B20005..." or "auto" */
 static int dp_edit(cli_t *c, int he, int name)
@@ -722,7 +766,11 @@ static void handle_request(cli_t *c)
 	} else if (!strncmp(c->buf, "GET /stove.txt", 14)) {
 		n = page_stove_txt(c->buf, sizeof(c->buf));
 	} else if (!strncmp(c->buf, "GET /datapoints.txt?short", 25)) {
-		c->list = 0; c->lkind = LIST_SHORT;
+		c->list = 0; c->lkind = LIST_SHORT; c->lhead = 1;
+		if (!strncmp(c->buf + 25, "&from=", 6)) {      /* go on at this entry */
+			const char *p = c->buf + 31;
+			while (*p >= '0' && *p <= '9' && c->list < 100000) c->list = c->list * 10 + (*p++ - '0');
+		}
 		n = list_fill(c);
 	} else if (!strncmp(c->buf, "GET /datapoints.txt", 19)) {
 		c->list = 0;

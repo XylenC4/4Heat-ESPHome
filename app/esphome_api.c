@@ -41,10 +41,12 @@
 #define MT_DEVINFO_REQ    9
 #define MT_DEVINFO_RESP   10
 #define MT_LIST_REQ       11
+#define MT_LIST_BINARY    12
 #define MT_LIST_SENSOR    16
 #define MT_LIST_TEXT      18
 #define MT_LIST_DONE      19
 #define MT_SUBSCRIBE      20
+#define MT_STATE_BINARY   21
 #define MT_STATE_SENSOR   25
 #define MT_STATE_TEXT     27
 #define MT_LIST_CLIMATE   46
@@ -63,13 +65,14 @@
 #define API_VER_MINOR 10
 
 /* firmware version, shown on Home Assistant's device page (DeviceInfo) */
-#define FW_VERSION     "1.8.1"
+#define FW_VERSION     "1.8.2"
 
 #define KEY_BTN_ON     9u      /* datapoint keys have a letter in bits 24..31 */
 #define KEY_BTN_OFF    10u
 #define KEY_BTN_UNBLOCK 11u
 #define KEY_LED_BRIGHTNESS 12u
 #define KEY_CLIMATE    13u
+#define KEY_BIT(key, b) ((key) | 0x00800000u | (uint32_t)(b) << 20)   /* bit b of a datapoint */
 #define KEY_NUMBER_BIT 0x80000000u   /* control (number/select) = datapoint key | bit 31 */
 #define SC_MEASUREMENT 1
 #define EC_CONFIG      1
@@ -88,7 +91,8 @@
 /* entity index: 0..2 buttons, 3 LED brightness, 4 thermostat (only listed when
    the stove has state + setpoint), then one entity per datapoint (sensor, text
    sensor, select or number, by dpinfo.c), then a raw number control for every
-   B datapoint the table does not turn into a control. */
+   B datapoint the table does not turn into a control, then the 8 bits of the
+   DPF_BITS datapoint. */
 #define IDX_LED     NBTN
 #define IDX_CLIMATE (NBTN + 1)
 #define IDX_DP0     (NBTN + 2)
@@ -109,7 +113,10 @@ static int prim_kind(int j){
 }
 static int has_raw_number(int j){ return DP_LETTER(g_dp[j].key) == 'B' && !is_control(j) && !stove_link_readonly(); }
 static int n_raw(void){ int j, n = 0; for (j=0;j<(int)g_dp_count;j++) if (has_raw_number(j)) n++; return n; }
-static int nent(void) { return IDX_DP0 + (int)g_dp_count + n_raw(); }
+static int is_bits(int j){ const dpinfo_t *i = dp_info(j); return i && (i->flags & DPF_BITS); }
+static int bits_dp(void){ int j; for (j=0;j<(int)g_dp_count;j++) if (is_bits(j)) return j; return -1; }
+static int idx_bits(void) { return IDX_DP0 + (int)g_dp_count + n_raw(); }
+static int nent(void) { return idx_bits() + (bits_dp() >= 0 ? 8 : 0); }
 static int nth_raw(int k){ int j; for (j=0;j<(int)g_dp_count;j++) if (has_raw_number(j) && k-- == 0) return j; return -1; }
 static float dp_float(int j){
 	const dpinfo_t *i = dp_info(j);
@@ -282,11 +289,30 @@ static void list_dp(apicli_t *c, pbuf *p, int j){
 	}
 }
 
+static void list_bit(apicli_t *c, int j, int b){
+	const dpinfo_t *i = dp_info(j);
+	char oid[24];
+	pbuf p; pb_init(&p, gScratch, sizeof(gScratch));
+	strcpy(oid, i->oid); strcat(oid, "_0"); oid[strlen(oid)-1] = (char)('0' + b);
+	pb_string(&p, 1, oid);
+	pb_fixed32(&p, 2, KEY_BIT(g_dp[j].key, b));
+	pb_string(&p, 3, i->opts[b].text);
+	pb_opt_bool(&p, 7, !(i->min >> b & 1));           /* disabled_by_default */
+	enq(c, MT_LIST_BINARY, gScratch, p.len);
+}
+static void send_bit_state(apicli_t *c, int j, int b){
+	pbuf p; pb_init(&p, gScratch, sizeof(gScratch));
+	pb_fixed32(&p, 1, KEY_BIT(g_dp[j].key, b));
+	if (g_dp[j].valid) pb_opt_bool(&p, 2, (uint32_t)g_dp[j].val >> b & 1);
+	else               pb_varint_field(&p, 3, 1);
+	enq(c, MT_STATE_BINARY, gScratch, p.len);
+}
 static void send_list_idx(apicli_t *c, int idx){
 	static const char *const btn_oid[NBTN]  = { "power_on", "power_off", "unblock" };
 	static const char *const btn_name[NBTN] = { "Power on", "Power off", "Unblock" };
 	static const char *const btn_icon[NBTN] = { "mdi:power", "mdi:power-off", "mdi:lock-open-variant" };
 	pbuf p; pb_init(&p, gScratch, sizeof(gScratch));
+	if (idx >= idx_bits()) { if (bits_dp() >= 0) list_bit(c, bits_dp(), idx - idx_bits()); return; }
 	if (idx < NBTN) {                                 /* stove command buttons */
 		int b = idx;
 		if (stove_link_readonly()) return;
@@ -380,6 +406,7 @@ static void send_state_idx(apicli_t *c, int idx){
 	}
 	if (idx == IDX_CLIMATE) { send_climate_state(c); return; }
 	if (idx < IDX_DP0) return;                       /* buttons have no state */
+	if (idx >= idx_bits()) { if (bits_dp() >= 0) send_bit_state(c, bits_dp(), idx - idx_bits()); return; }
 	if (idx >= IDX_DP0 + (int)g_dp_count) {          /* raw number control */
 		int j = nth_raw(idx - IDX_DP0 - (int)g_dp_count);
 		if (j >= 0) send_raw_number_state(c, j);
@@ -412,10 +439,11 @@ static void send_state_idx(apicli_t *c, int idx){
 	}
 }
 
-/* all states of datapoint j: its entity, its raw number, the thermostat */
+/* all states of datapoint j: its entity, its raw number, its bits */
 static void send_dp_states(apicli_t *c, int j){
 	send_state_idx(c, IDX_DP0 + j);
 	if (has_raw_number(j) && room(c)) send_raw_number_state(c, j);
+	if (is_bits(j) && room(c)) { int b; for (b=0;b<8;b++) send_bit_state(c, j, b); }   /* 8 x 11 bytes */
 }
 
 /* queue as much of a pending entity list / state dump as fits */

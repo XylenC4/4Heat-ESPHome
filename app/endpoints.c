@@ -24,10 +24,11 @@ static uint32_t s_j0;              /* list index of J30000 */
 static uint16_t pack(uint32_t key) { return (uint16_t)((DP_LETTER(key) == 'J' ? 0x8000u : 0u) | ((DP_ID(key) - 20000u) & 0x7FFFu)); }
 static uint32_t unpack(uint16_t k) { return DP_KEY(k & 0x8000u ? 'J' : 'B', (k & 0x7FFFu) + 20000u); }
 
-static int nonzero(const scanent_t *e)
+static int nonzero(uint32_t n)
 {
+	const scanent_t e = scanlog_get(n);
 	int i;
-	for (i = 0; i < 12; i++) if (e->val[i] != '0') return 1;
+	for (i = 0; i < 12; i++) if (e.val[i] != '0') return 1;
 	return 0;
 }
 
@@ -38,9 +39,9 @@ void ep_list_ready(void)
 	int32_t i = scanlog_find(DP_KEY('J', J0));
 	uint32_t k, both = 0, one = 0;
 	s_repeats = 0;
-	if (i < 0 || (uint32_t)i + 999u >= scanlog_count() || scanlog_get((uint32_t)i + 999u)->key != DP_KEY('J', J0 + 999u)) return;
+	if (i < 0 || (uint32_t)i + 999u >= scanlog_count() || scanlog_key((uint32_t)i + 999u) != DP_KEY('J', J0 + 999u)) return;
 	for (k = 0; k + 256u < 1000u; k++) {
-		int a = nonzero(scanlog_get((uint32_t)i + k)), b = nonzero(scanlog_get((uint32_t)i + k + 256u));
+		int a = nonzero((uint32_t)i + k), b = nonzero((uint32_t)i + k + 256u);
 		both += (uint32_t)(a & b); one += (uint32_t)(a ^ b);
 	}
 	s_j0 = (uint32_t)i;
@@ -128,7 +129,7 @@ void ep_seen(uint32_t key, int32_t v)
 		changes = H.v[n].changes;
 	} else {                                           /* first change: compare with the discovery */
 		int32_t old, li = scanlog_find(c);
-		if (li < 0 || !stove_decode(c, scanlog_get((uint32_t)li)->val, &old) || old == v) return;
+		if (li < 0 || !stove_decode(c, scanlog_get((uint32_t)li).val, &old) || old == v) return;
 		if (H.n + 2u > EP_POOL && !make_room(k)) return;
 		add(k, old, 1, 0, T_NEVER);
 	}
@@ -137,6 +138,8 @@ void ep_seen(uint32_t key, int32_t v)
 	add(k, v, times, changes + 1u, wifilog_now());
 }
 
+int ep_changed(uint32_t key) { return newest(pack(ep_canon(key))) >= 0; }
+
 int ep_value(const scanent_t *e, uint32_t *v)
 {
 	uint32_t c = ep_canon(e->key), b, m;
@@ -144,13 +147,13 @@ int ep_value(const scanent_t *e, uint32_t *v)
 	int n = newest(pack(c));
 	if (c == e->key || DP_ID(e->key) < 40000u) {
 		if (n >= 0) x = H.v[n].val;
-		else if (!stove_decode(c, (c == e->key ? e : scanlog_get(s_j0 + DP_ID(c) - J0))->val, &x)) return 0;
+		else if (!(c == e->key ? stove_decode(c, e->val, &x) : stove_decode(c, scanlog_get(s_j0 + DP_ID(c) - J0).val, &x))) return 0;
 		if (c != e->key && DP_ID(e->key) < 30000u && x < 0) x += 65536;
 		*v = (uint32_t)x;
 		return 1;
 	}
 	if (n >= 0) x = H.v[n].val;
-	else if (!stove_parse_val(scanlog_get(s_j0 + DP_ID(c) - J0)->val, &x)) return 0;
+	else if (!stove_parse_val(scanlog_get(s_j0 + DP_ID(c) - J0).val, &x)) return 0;
 	if (DP_ID(e->key) >= 50000u && (x > 21474836 || x < -21474836)) return 0;
 	if (DP_ID(e->key) >= 50000u) { *v = (uint32_t)x * 100u; return 1; }
 	if ((uint32_t)x > 511u) return 0;
@@ -161,7 +164,7 @@ int ep_value(const scanent_t *e, uint32_t *v)
 uint32_t ep_next(uint16_t *i)
 {
 	while (*i < scanlog_count()) {
-		uint32_t key = scanlog_get((*i)++)->key;
+		uint32_t key = scanlog_key((*i)++);
 		if (ep_canon(key) == key && stove_find(key) < 0) return key;   /* the others are polled anyway */
 	}
 	return 0;

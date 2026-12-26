@@ -34,9 +34,9 @@ static void flush_row(void)
 
 void ota_begin(uint32_t total)
 {
-	scanlog_abort();                          /* the list lives in the staging flash */
 	g_off = 0; g_fill = 0; g_total = total;
 	g_active = total != 0 && total <= STAGE_MAX;   /* else: ignore the body */
+	scanlog_upload(g_active ? (total + FLASH_ROW_SZ - 1u) & ~(FLASH_ROW_SZ - 1u) : 0);   /* shares the staging flash */
 	MB.d1 = total;
 	mb_log(g_active ? "ota: begin" : "ota: bad size");
 }

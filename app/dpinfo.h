@@ -20,6 +20,8 @@ enum {
 #define DPF_PRESSURE  0x10   /* device_class pressure */
 #define DPF_CENTI     0x20   /* raw value is 1/100 of the unit */
 #define DPF_DECI      0x40   /* raw value is 1/10 of the unit */
+#define DPF_BITS      0x80   /* DPK_SENSOR of 8 on/off bits: opts = their 8 names,
+                                min = bits enabled by default in Home Assistant */
 
 typedef struct { uint16_t code; const char *text; } dpopt_t;
 
@@ -27,7 +29,7 @@ typedef struct {
 	uint16_t id;
 	uint8_t  kind, flags;
 	const char *oid, *name, *unit, *icon;
-	const dpopt_t *opts;       /* DPK_TEXT/SELECT: code -> text pairs */
+	const dpopt_t *opts;       /* DPK_TEXT/SELECT: code -> text pairs; DPF_BITS: bit -> name */
 	uint8_t  nopts;
 	uint16_t min, max;         /* DPK_NUMBER range */
 } dpinfo_t;

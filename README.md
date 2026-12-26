@@ -69,7 +69,9 @@ local, cloud-free setup experience, over-the-air updates, and a native
   40000–40999 / 50000–50999 is queried once (about 11 minutes) and every ID that answers
   is listed on `/datapoints` with its name (if known) and value. Up to 128 of
   them become Home Assistant entities: known IDs first, then unknown read-only
-  ones, then unknown settings (see *Known datapoints* below). The set
+  ones, then unknown settings (see *Known datapoints* below). IDs that only
+  repeat another one are left out. On a board that is only read (Clima600),
+  so are unnamed settings and unnamed values that are 0 and never changed. The set
   is remembered in flash with the board identity, so after a power cycle it is
   polled straight away (values unknown until the stove answers). A different
   board (new identity, or most stored IDs no longer answering) is rediscovered
@@ -85,6 +87,8 @@ local, cloud-free setup experience, over-the-air updates, and a native
 - **Your own names and selection** on `/datapoints` (needs the upload
   password): filter by all / changed / ESPHome, name an endpoint (128 names,
   32 bytes each), and choose which ones are offered to ESPHome (1 to 128).
+  Every column has a filter (▾ in its heading): text it contains, and the
+  values to show. The box in the first line switches all rows of the current view.
   Chosen or named endpoints are enabled in Home Assistant by default. Both
   are kept in flash. Home Assistant is disconnected briefly to read the new
   list. *Automatic selection* goes back to the default choice.
@@ -122,9 +126,13 @@ local, cloud-free setup experience, over-the-air updates, and a native
   thermostat or number controls in Home Assistant, and the module refuses every
   write. Named are T1–T5 (`J30069`–`J30073`, with the meaning they have in system
   6), THS300, THS403, THS404, THS408, COU001, TIM000–TIM006, TIM008, TIM009,
-  TIM011 and TIM012, and the outputs, THS201, THS301, THS405, THS407 and the
+  TIM011 and TIM012, and THS201, THS301, THS405, THS407 and the
   hystereses. Names marked "(unconfirmed)" fit the controller's display, but not
   only at this place. All other endpoints keep their raw names.
+  `J30016` holds the relay outputs as bits. They are listed as `J30016.0`–
+  `J30016.7` and are on/off sensors in Home Assistant: P1–P6 = bits 0–5 (P3 opens
+  and P4 closes the mixer, P6 is the heating pump; P5, burner request, is
+  unconfirmed). The mixer steps last only seconds, so some are missed.
 - **Stove controls** in Home Assistant:
   - a **Stove** thermostat (when the stove reports state + setpoint): Off/Heat
     turns the stove off/on, the target temperature writes the room setpoint,
@@ -140,7 +148,7 @@ local, cloud-free setup experience, over-the-air updates, and a native
   accepted; anything else is refused and the control snaps back.
 - **Status page** shows the link state, the controller's product code, version,
   revision, firmware code and date (`?` = not answered), whether Home Assistant is connected, and
-  has a *Rediscover stove datapoints* button; `/datapoints` lists all endpoints (kept in the OTA staging flash; after a firmware upload they are discovered again by themselves), `GET /datapoints.txt` and `GET /changes.txt` the same as text (the page itself loads `/datapoints.txt?short`, where ranges like `*J30256-30999` stand for IDs that only repeat others); `GET /stove.txt` lists the link state
+  has a *Rediscover stove datapoints* button; `/datapoints` lists all endpoints and fills its table as the data arrive, also while a discovery is running (kept in flash, also over a firmware upload as long as both fit in the staging area; otherwise they are discovered again by themselves), `GET /datapoints.txt` and `GET /changes.txt` the same as text (the page itself loads `/datapoints.txt?short`, where ranges like `*J30256-30999` stand for IDs that only repeat others); `GET /stove.txt` lists the link state
   (incl. confirmed/failed writes and `ha=` connected API clients) and every raw value.
 - **Status LEDs** (all three on the module):
 
@@ -460,7 +468,7 @@ the ESP32, see above). `build/fw.elf` must match the firmware on the module.
 | `0x00000` | bootloader (8 KB)           |
 | `0x02000` | application                 |
 | `0x1E000` | names given to endpoints    |
-| `0x20000` | OTA staging, between uploads the list of the last discovery |
+| `0x20000` | OTA staging (from the start) and the list of the last discovery (from the end) |
 | `0x3E000` | config (Wi-Fi credentials)  |
 | `0x3E400` | remembered stove datapoints |
 | `0x3E800` | firmware upload password    |
