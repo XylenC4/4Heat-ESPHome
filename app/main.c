@@ -14,6 +14,8 @@
 #include "netlist.h"
 #include "stove.h"
 #include "stove_link.h"
+#include "scanlog.h"
+#include "wifi_join.h"
 #include "led.h"
 #include "linkcheck.h"
 #include "wdt.h"
@@ -117,14 +119,28 @@ static void do_rescan(void)
 
 static void start_sta(void)
 {
-	sint8 ret;
-	void *auth = (gCfg.sec==M2M_WIFI_SEC_OPEN) ? (void*)0 : (void*)gCfg.psk;
 	MB.state = 4;
-	mb_log("sta connecting");
-	ret = m2m_wifi_connect(gCfg.ssid, (uint8)strlen(gCfg.ssid),
-	                       gCfg.sec, auth, M2M_WIFI_CH_ALL);
-	MB.last_ret=(uint32_t)(int32_t)ret;
 	gApMode = 0;
+	join_start(gCfg.ssid, gCfg.psk, gCfg.sec);
+}
+
+/* wifi_join.c: connected to a usable access point (or its lease was renewed) */
+void net_up(uint32_t ip, uint32_t gw)
+{
+	MB.ip = ip; MB.state = 5;
+	link_check_up(gw);
+	if (g_srv_ip == ip) return;            /* lease renewed: servers keep running */
+	if (g_srv_ip) { portal_stop(); esphome_stop(); }   /* new IP */
+	g_srv_ip = ip;
+	portal_start(0, ip);
+	esphome_start();                       /* ESPHome native API on :6053 */
+}
+
+void net_down(void)
+{
+	/* Close the servers' sockets: opening them again on the next IP while
+	   the old ones existed left port 80 dead after a link drop. */
+	if (g_srv_ip) { portal_stop(); esphome_stop(); g_srv_ip = 0; }
 }
 
 void app_save_creds(const char *ssid, const char *psk, uint8_t sec)
@@ -140,6 +156,29 @@ void app_save_creds(const char *ssid, const char *psk, uint8_t sec)
 	mb_log("creds saved");
 }
 
+/* Add a scan result; an access point seen before keeps its best signal.
+   When full, the weakest one makes room. */
+static void net_add(const tstrM2mWifiscanResult *r)
+{
+	int i, w = 0;
+	for (i = 0; i < g_net_count; i++) {
+		if (!memcmp(g_nets[i].mac, r->au8BSSID, 6)) {
+			if (r->s8rssi > g_nets[i].rssi) g_nets[i].rssi = r->s8rssi;
+			return;
+		}
+		if (g_nets[i].rssi < g_nets[w].rssi) w = i;
+	}
+	if (g_net_count < NET_MAX) i = g_net_count++;
+	else if (r->s8rssi > g_nets[w].rssi) i = w;
+	else return;
+	strncpy(g_nets[i].ssid, (const char *)r->au8SSID, 32);
+	g_nets[i].ssid[32] = 0;
+	memcpy(g_nets[i].mac, r->au8BSSID, 6);
+	g_nets[i].ch = r->u8ch;
+	g_nets[i].rssi = r->s8rssi;
+	g_nets[i].auth = r->u8AuthType;
+}
+
 static void wifi_cb(uint8 u8MsgType, void *pvMsg)
 {
 	MB.wifi_evt = u8MsgType;
@@ -150,44 +189,34 @@ static void wifi_cb(uint8 u8MsgType, void *pvMsg)
 		MB.conn_state = p->u8CurrState;
 		if (p->u8CurrState==M2M_WIFI_CONNECTED) mb_log("sta link up");
 		else {
-			/* Close the servers' sockets: opening them again on the next IP
-			   while the old ones existed left port 80 dead after a link drop. */
-			if (g_srv_ip) { portal_stop(); esphome_stop(); g_srv_ip = 0; }
 			mb_log("sta link down");
-			start_sta();
+			join_link_down();
 		}
 	} break;
 	case M2M_WIFI_RESP_SCAN_DONE: {
 		g_scan_total = m2m_wifi_get_num_ap_found();
-		g_scan_idx = 0; g_net_count = 0;
+		g_scan_idx = 0;
 		if (g_scan_total > 0) m2m_wifi_req_scan_result(0);
-		else g_scan_done = 1;
+		else { g_scan_done = 1; join_scan_done(); }
 	} break;
 	case M2M_WIFI_RESP_SCAN_RESULT: {
 		tstrM2mWifiscanResult *r = (tstrM2mWifiscanResult*)pvMsg;
-		if (r && g_net_count < NET_MAX && r->au8SSID[0]) {
-			strncpy(g_nets[g_net_count].ssid, (char*)r->au8SSID, 32);
-			g_nets[g_net_count].ssid[32] = 0;
-			g_nets[g_net_count].rssi = r->s8rssi;
-			g_nets[g_net_count].auth = r->u8AuthType;
-			g_net_count++;
-		}
+		if (r) join_scan_ap((char *)r->au8SSID, r->au8BSSID, r->u8ch, r->s8rssi);
+		if (r && r->au8SSID[0]) net_add(r);
 		if (++g_scan_idx < g_scan_total) m2m_wifi_req_scan_result(g_scan_idx);
-		else g_scan_done = 1;
+		else { g_scan_done = 1; join_scan_done(); }
 	} break;
 	case M2M_WIFI_REQ_DHCP_CONF: {
 		uint8 *ip=(uint8*)pvMsg;
 		uint32_t iple;
 		if (gApMode) break;                /* AP: a client got a lease - not us */
 		iple = ip[0]|(ip[1]<<8)|(ip[2]<<16)|((uint32_t)ip[3]<<24);
-		MB.ip=iple; MB.state=5;
 		mb_log("sta got ip");
-		link_check_up(((tstrM2MIPConfig *)pvMsg)->u32Gateway);
-		if (g_srv_ip == iple) break;       /* lease renewed: servers keep running */
-		if (g_srv_ip) { portal_stop(); esphome_stop(); }   /* new IP */
-		g_srv_ip = iple;
-		portal_start(0, iple);
-		esphome_start();           /* ESPHome native API on :6053 */
+		join_ip(iple, ((tstrM2MIPConfig *)pvMsg)->u32Gateway, ((tstrM2MIPConfig *)pvMsg)->u32DNS);
+	} break;
+	case M2M_WIFI_RESP_CONN_INFO: {
+		tstrM2MConnInfo *c = (tstrM2MConnInfo *)pvMsg;
+		if (!gApMode && c) join_conn_info(c->au8MACAddress, c->s8RSSI);
 	} break;
 	default: break;
 	}
@@ -203,6 +232,7 @@ int main(void)
 	link_check_init();         /* reboot count kept across our own reboots */
 	wdt_init();               /* ~8 s watchdog: auto-reset if we ever hang */
 	nvm_init();
+	scanlog_init();           /* list of the last discovery */
 	stove_init();             /* remembered stove datapoints -> entities at boot */
 	led_init();               /* board LEDs off */
 	stove_link_init();        /* serial link to the stove board (SERCOM4) */
@@ -252,7 +282,7 @@ int main(void)
 		esphome_tick(g_ms);
 		portal_tick(g_ms);
 		led_tick(g_ms);
-		if (!gApMode) link_check_tick(g_ms);
+		if (!gApMode) { join_tick(g_ms); link_check_tick(g_ms); }
 #ifdef PIN_BLINK
 		pin_blink_tick(g_ms);
 #endif

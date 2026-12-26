@@ -9,6 +9,11 @@
    - every PING_MS while connected, ping the gateway;
    - a ping that times out, fails, or gets no callback by the next round is
      a miss; MISS_LIMIT misses in a row -> reboot;
+   - the chip refuses to take the ping command: try again every REFUSED_MS;
+     REFUSED_LIMIT refusals in a row -> reboot. After a connection flood
+     while the core was stopped the chip has no buffer left for any command:
+     it still accepts connections by itself, but our servers can't answer.
+     Single refusals are normal under load;
    - after the link was confirmed once, no IP for NO_IP_MS -> reboot.
 
    The check arms only after the first successful ping, so a gateway that
@@ -27,6 +32,8 @@
 
 #define PING_MS     30000u
 #define MISS_LIMIT  3u            /* ~90 s without a reply */
+#define REFUSED_MS     2000u
+#define REFUSED_LIMIT  5u         /* ~10 s without the chip taking a command */
 #define NO_IP_MS    300000u       /* 5 min without an IP after it worked */
 #define LC_MAGIC    0x4C4E4B43u   /* "LNKC" */
 
@@ -40,6 +47,7 @@ static uint8_t  g_up;             /* STA has an IP */
 static uint8_t  g_armed;          /* a ping succeeded since boot */
 static uint8_t  g_pending;        /* ping sent, no callback yet */
 static uint8_t  g_miss;
+static uint8_t  g_refused;        /* ping commands refused in a row */
 static uint32_t g_last_ping, g_down_since;
 
 static void lc_show(void)
@@ -86,6 +94,7 @@ void link_check_up(uint32_t gw_le)
 	g_up = 1;
 	g_miss = 0;
 	g_pending = 0;
+	g_refused = 0;
 	g_last_ping = 0;
 	lc_show();
 }
@@ -99,7 +108,7 @@ void link_check_tick(uint32_t ms)
 		return;
 	}
 	if (!g_up || !g_gw) return;
-	if (g_last_ping && ms - g_last_ping < PING_MS) return;
+	if (g_last_ping && ms - g_last_ping < (g_refused ? REFUSED_MS : PING_MS)) return;
 	if (g_pending) g_miss++;              /* last round never came back */
 	if (g_armed && g_miss >= MISS_LIMIT)
 		lc_reboot("link check: gateway gone, rebooting");
@@ -107,7 +116,10 @@ void link_check_tick(uint32_t ms)
 	g_pending = 1;
 	if (m2m_ping_req(g_gw, 64, ping_cb) != SOCK_ERR_NO_ERROR) {
 		g_pending = 0;
-		g_miss++;
+		if (++g_refused >= REFUSED_LIMIT)
+			lc_reboot("link check: Wi-Fi chip refuses commands, rebooting");
+	} else {
+		g_refused = 0;
 	}
 	lc_show();
 }

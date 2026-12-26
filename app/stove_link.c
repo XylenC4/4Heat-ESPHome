@@ -3,6 +3,8 @@
 #include "stove.h"
 #include "samd21_regs.h"
 #include "dbg.h"
+#include "dpinfo.h"
+#include "scanlog.h"
 
 /* ---------------- timing (ms) ---------------- */
 #define T_BOOT        3000u    /* let the board settle after power-up        */
@@ -420,6 +422,7 @@ static void go_scan(void)
 	g_disc_done = 0; g_disc_hits = 0; g_disc_truncated = 0;
 	s_rng = 0; s_id = k_ranges[0].from;
 	s_force_scan = 0;
+	scanlog_begin();
 	mb_log("stove: discovering datapoints");
 	send_query(k_ranges[0].q, s_id, T_SCAN_WAIT);
 }
@@ -441,16 +444,39 @@ static void after_ident(void)
 	else go_scan();
 }
 
+/* 0 = in the table of known IDs, 1 = unknown read-only, 2 = unknown setting */
+static int rank(uint32_t key)
+{
+	return dpinfo_find(DP_ID(key)) ? 0 : DP_LETTER(key) == 'J' ? 1 : 2;
+}
+
+/* Some boards answer thousands of IDs. Pick up to DP_MAX of the scan list for
+   Home Assistant, best rank first; the result stays in ascending key order. */
+static uint16_t pick_keys(void)
+{
+	uint32_t cnt[3] = { 0, 0, 0 }, i, n = scanlog_count(), room = DP_MAX;
+	uint16_t k = 0;
+	int r;
+	for (i = 0; i < n; i++) cnt[rank(scanlog_get(i)->key)]++;
+	for (r = 0; r < 3; r++) { if (cnt[r] > room) cnt[r] = room; room -= cnt[r]; }
+	for (i = 0; i < n; i++) {
+		uint32_t key = scanlog_get(i)->key;
+		r = rank(key);
+		if (cnt[r]) { cnt[r]--; s_keys[k++] = key; }
+	}
+	g_disc_truncated = n > k;
+	return k;
+}
+
 static void scan_step(void)
 {
 	if (s_got) {
-		uint32_t key = DP_KEY(s_q_letter + 1, s_q_id);
-		if (g_disc_hits < DP_MAX) s_keys[g_disc_hits++] = key;   /* ascending: ranges are sorted */
-		else g_disc_truncated = 1;
+		scanlog_add(DP_KEY(s_q_letter + 1, s_q_id), s_r_val);   /* ascending: ranges are sorted */
+		g_disc_hits++;
 	}
 	g_disc_done++;
-	if (++s_id > k_ranges[s_rng].to || g_disc_truncated) {
-		if (++s_rng >= NRANGES || g_disc_truncated) {
+	if (++s_id > k_ranges[s_rng].to) {
+		if (++s_rng >= NRANGES) {
 			uint16_t i;
 			g_link_present = g_disc_hits > 0;
 			if (!g_disc_hits) {                    /* nobody answered: keep what we have */
@@ -458,7 +484,12 @@ static void scan_step(void)
 				go_wait(T_RETRY);
 				return;
 			}
-			stove_adopt(s_keys, g_disc_hits, s_ident);
+			if (!scanlog_end()) {                  /* a firmware upload took the space */
+				mb_log("stove: discovery list lost, keeping stored set");
+				go_poll();
+				return;
+			}
+			stove_adopt(s_keys, pick_keys(), s_ident);
 			for (i = 0; i < g_dp_count; i++) stove_set_value(i, 0, 0);
 			s_was_absent = 0;
 			go_poll();

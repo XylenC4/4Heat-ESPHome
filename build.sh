@@ -32,8 +32,10 @@ SRCS="
  app/led.c
  app/dpinfo.c
  app/ota.c
+ app/scanlog.c
  app/otapw.c
  app/linkcheck.c
+ app/wifi_join.c
  app/winc_socket.c
  $VEND/common/source/nm_common.c
  $VEND/driver/source/nmasic.c

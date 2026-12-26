@@ -13,6 +13,9 @@
 #include "dbg.h"
 #include "winc_socket.h"
 #include "otapw.h"
+#include "scanlog.h"
+#include "wifi_join.h"
+#include "dpinfo.h"
 
 extern void reboot(void);
 /* set to request a live rescan (handled in main's loop); AP is dropped+rebuilt */
@@ -37,6 +40,7 @@ typedef struct {
 	const char *deny;          /* mode 2: the response */
 	uint16_t blen;
 	int      txtotal, txsent;  /* chunked response send */
+	int32_t  list;             /* /datapoints.txt: next entry to send, -1 = none */
 	uint32_t ota_total;
 	uint32_t ota_written;
 	uint32_t last;             /* ms of the last socket event (stale-slot reaper) */
@@ -52,7 +56,7 @@ typedef struct {
 /* bytes kept free at the end of the setup page so the form tail
    (</select> + SSID/password inputs + button + links) is ALWAYS emitted,
    even after the last network option overshoots the loop guard. */
-#define PAGE_TAIL_RESERVE 420
+#define PAGE_TAIL_RESERVE 540
 
 static cli_t  gCli[NCLI];
 static SOCKET gDns  = -1;
@@ -65,7 +69,7 @@ static uint32_t gNow;           /* ms, updated by portal_tick() */
 
 /* ---------- small helpers ---------- */
 static cli_t *cli_find(SOCKET s){ int i; for(i=0;i<NCLI;i++) if(gCli[i].used&&gCli[i].s==s) return &gCli[i]; return 0; }
-static cli_t *cli_alloc(SOCKET s){ int i; for(i=0;i<NCLI;i++) if(!gCli[i].used){ gCli[i].used=1;gCli[i].s=s;gCli[i].session=sock_session(s);gCli[i].blen=0;gCli[i].sending=0;gCli[i].reboot_after=0;gCli[i].rescan_after=0;gCli[i].mode=0;gCli[i].txtotal=0;gCli[i].txsent=0;gCli[i].ota_total=0;gCli[i].ota_written=0;gCli[i].last=gNow; return &gCli[i];} return 0; }
+static cli_t *cli_alloc(SOCKET s){ int i; for(i=0;i<NCLI;i++) if(!gCli[i].used){ gCli[i].used=1;gCli[i].list=-1;gCli[i].s=s;gCli[i].session=sock_session(s);gCli[i].blen=0;gCli[i].sending=0;gCli[i].reboot_after=0;gCli[i].rescan_after=0;gCli[i].mode=0;gCli[i].txtotal=0;gCli[i].txsent=0;gCli[i].ota_total=0;gCli[i].ota_written=0;gCli[i].last=gNow; return &gCli[i];} return 0; }
 
 void portal_forget_sock(int8_t sock){ int i; for(i=0;i<NCLI;i++) if(gCli[i].used&&gCli[i].s==sock) gCli[i].used=0; }
 
@@ -105,6 +109,8 @@ static int hdr_str(const char *b, int n, const char *name, const char **val)
 }
 
 #define RESP(status, text) "HTTP/1.0 " status "\r\nContent-Type:text/plain\r\nConnection:close\r\n\r\n" text
+
+int portal_ota_busy(void){ int i; for(i=0;i<NCLI;i++) if(gCli[i].used && gCli[i].mode==1) return 1; return 0; }
 
 /* May this client upload now? 0 = yes, else the refusal to send. */
 static const char *ota_refusal(const cli_t *c, int he){
@@ -238,6 +244,7 @@ static int page_setup(char *b, int max)
 	n=sapp(b,n,max,"</select>"
 	               "<input id=ssid name=ssid placeholder='SSID' maxlength=32>"
 	               "<input name=psk type=password placeholder='Password (blank = open)' maxlength=63>"
+	               "<input name=ap placeholder='Fixed access point MAC (blank = automatic)' maxlength=17>"
 	               "<button type=submit>Save &amp; Connect</button></form>"
 	               "<p><a href='/rescan'>&#8635; Rescan networks</a> &middot; "
 	               "<a href='/update'>Firmware update</a></p>");
@@ -299,7 +306,7 @@ static int page_status(char *b, int max)
 	else n=sapp(b,n,max,"ready, not connected");
 	n=sapp(b,n,max,"</p><form method='POST' action='/stove-rescan'><button>Rediscover stove datapoints</button></form>"
 	               "<p>Home Assistant: add the ESPHome integration by this IP.</p>"
-	               "<p><a href='/update'>Firmware update</a></p>");
+	               "<p><a href='/datapoints'>All datapoints</a> &middot; <a href='/wifi'>Wi-Fi</a> &middot; <a href='/update'>Firmware update</a></p>");
 	return n;
 }
 
@@ -336,6 +343,72 @@ static int page_stove_txt(char *b, int max)
 	return n;
 }
 
+/* One line per answer of the last discovery: "id;raw;name;readable value".
+   Sent in pieces of one buffer each (c->list = next entry). */
+static int list_fill(cli_t *c)
+{
+	char *b = c->buf;
+	int max = sizeof(c->buf), n = 0;
+	uint32_t cnt = scanlog_count();
+	if (c->list == 0) {
+		n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nConnection:close\r\n\r\n#");
+		n=iapp(b,n,max,g_link_state==LINK_SCAN); b[n++]=';';
+		n=iapp(b,n,max,g_disc_done); b[n++]=';';
+		n=iapp(b,n,max,g_disc_total); b[n++]='\n';
+	}
+	for (; (uint32_t)c->list < cnt && n < max-160; c->list++) {
+		const scanent_t *e = scanlog_get((uint32_t)c->list);
+		const dpinfo_t *d = dpinfo_find(DP_ID(e->key));
+		const char *txt = 0;
+		uint32_t v = 0;
+		int k, num = 1, dp = stove_find(e->key);
+		b[n++] = DP_LETTER(e->key);
+		n=iapp(b,n,max,(int)DP_ID(e->key)); b[n++]=';';
+		for (k=0;k<12;k++) {
+			if (e->val[k]<'0' || e->val[k]>'9' || v > 99999999u) { num = 0; break; }
+			v = v*10u + (uint32_t)(e->val[k]-'0');
+		}
+		if (dp>=0 && g_dp[dp].valid) { v = (uint32_t)g_dp[dp].val; num = 1; }   /* polled: live value */
+		if (num) n=iapp(b,n,max,(int)v);
+		else for (k=0;k<12;k++) { char ch=e->val[k]; b[n++] = (ch>' ' && ch<0x7F && ch!=';') ? ch : '?'; }
+		b[n++]=';';
+		if (d) {
+			n=sapp(b,n,max,d->name); b[n++]=';';
+			if (num && d->opts) txt = dpinfo_text(d, v);
+			if (txt) n=sapp(b,n,max,txt);
+			else if (num) {
+				if (d->flags & DPF_CENTI) { n=iapp(b,n,max,(int)(v/100u)); b[n++]='.'; b[n++]=(char)('0'+v/10u%10u); b[n++]=(char)('0'+v%10u); }
+				else n=iapp(b,n,max,(int)v);
+				if (d->unit) { b[n++]=' '; n=sapp(b,n,max,d->unit); }
+			}
+		} else b[n++]=';';
+		b[n++]='\n';
+	}
+	if ((uint32_t)c->list >= cnt) c->list = -1;      /* that was the last piece */
+	return n;
+}
+
+static int page_datapoints(char *b, int max)
+{
+	int n=0;
+	n=sapp(b,n,max,HDR_HTML);
+	n=sapp(b,n,max,HEAD);
+	n=sapp(b,n,max,"<style>table{width:100%;border-collapse:collapse}td,th{padding:3px 6px;border-bottom:1px solid #ddd;text-align:left}</style>"
+	               "<h2>Datapoints</h2><p id=i>Loading&hellip;</p>"
+	               "<input id=q placeholder='Search ID, name or value' oninput=d()>"
+	               "<label><input type=checkbox id=k style='width:auto' onchange=d()> only known names</label>"
+	               "<table><thead><tr><th>ID<th>Name<th>Value<th>Raw</thead><tbody id=t></tbody></table><p><a href='/'>&larr; Back</a></p>"
+	               "<script>var $=x=>document.getElementById(x),R=[],h='';"
+	               "function d(){var q=$('q').value.toLowerCase(),t=$('t'),n=0;t.textContent='';"
+	               "R.forEach(r=>{if($('k').checked&&!r[2]||q&&!r.join(' ').toLowerCase().includes(q))return;n++;"
+	               "var o=t.insertRow();[r[0],r[2],r[3]||r[1],r[1]].forEach(x=>o.insertCell().textContent=x)});"
+	               "$('i').textContent=h+n+' of '+R.length+' shown'}"
+	               "fetch('/datapoints.txt').then(r=>r.text()).then(x=>{var l=x.trim().split('\\n'),s=l.shift().slice(1).split(';');"
+	               "h=s[0]=='1'?'Discovery running: '+s[1]+' of '+s[2]+' IDs. ':'';R=l.map(y=>y.split(';'));d()})"
+	               ".catch(e=>$('i').textContent='Failed: '+e.message)</script>");
+	return n;
+}
+
 static int page_update(char *b, int max)
 {
 	int n=0;
@@ -363,6 +436,96 @@ static int set_password(cli_t *c, int he)
 	return sapp(c->buf, 0, sizeof(c->buf), r);
 }
 
+static int macapp(char *b, int n, int max, const uint8_t *m)
+{
+	static const char h[] = "0123456789abcdef";
+	char t[18]; int i;
+	for (i=0;i<6;i++) { t[i*3]=h[m[i]>>4]; t[i*3+1]=h[m[i]&15]; t[i*3+2]= i<5 ? ':' : 0; }
+	return sapp(b,n,max,t);
+}
+
+static int page_wifi(char *b, int max)
+{
+	static const char *const res[] = { "", ", no connection", ", no DNS answer", ", DNS ok" };
+	uint8_t pin[6];
+	int n=0, i, pinned = join_pin_get(pin), seen = 0;
+	n=sapp(b,n,max,HDR_HTML);
+	n=sapp(b,n,max,HEAD);
+	n=sapp(b,n,max,"<h2>Wi-Fi access point</h2><p>Connected to ");
+	n=macapp(b,n,max,g_ap_mac); n=sapp(b,n,max,", "); n=iapp(b,n,max,g_ap_rssi);
+	n=sapp(b,n,max,g_ap_dns ? " dBm, DNS ok</p>" : " dBm, no DNS answer</p>");
+	n=sapp(b,n,max,"<select id=a><option value=auto>Automatic (strongest with DNS)</option>");
+	for (i=0;i<g_ap_count;i++) {
+		int me;
+		if (!g_ap[i].ch) continue;             /* not from a scan */
+		me = pinned && !memcmp(pin, g_ap[i].mac, 6);
+		seen |= me;
+		n=sapp(b,n,max,me ? "<option selected value=" : "<option value=");
+		n=macapp(b,n,max,g_ap[i].mac); n=sapp(b,n,max,">"); n=macapp(b,n,max,g_ap[i].mac);
+		n=sapp(b,n,max," ch "); n=iapp(b,n,max,g_ap[i].ch); n=sapp(b,n,max,", "); n=iapp(b,n,max,g_ap[i].rssi);
+		n=sapp(b,n,max," dBm"); n=sapp(b,n,max,res[g_ap[i].res & 3]); n=sapp(b,n,max,"</option>");
+	}
+	if (pinned && !seen) {
+		n=sapp(b,n,max,"<option selected value="); n=macapp(b,n,max,pin); n=sapp(b,n,max,">");
+		n=macapp(b,n,max,pin); n=sapp(b,n,max," (not found)</option>");
+	}
+	n=sapp(b,n,max,"</select><input type=password id=p placeholder='Upload password'>"
+	               "<button onclick=\"fetch('/wifi-ap',{method:'POST',headers:{'X-OTA-Password':p.value,'X-AP':a.value}})"
+	               ".then(r=>r.text()).then(t=>s.innerText=t)\">Save &amp; restart</button><p id=s></p><p><a href='/wifi'>&larr; Back</a></p>");
+	return n;
+}
+
+/* one line per access point found: "mac;channel;dBm;open;ssid" */
+static int page_networks(char *b, int max)
+{
+	int n=0, i;
+	n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nConnection:close\r\n\r\n");
+	for (i=0;i<g_net_count;i++) {
+		if (n > max-70) break;
+		n=macapp(b,n,max,g_nets[i].mac); b[n++]=';';
+		n=iapp(b,n,max,g_nets[i].ch); b[n++]=';';
+		n=iapp(b,n,max,g_nets[i].rssi); b[n++]=';';
+		n=iapp(b,n,max,g_nets[i].auth==1); b[n++]=';';
+		n=sapp(b,n,max,g_nets[i].ssid); b[n++]='\n';
+	}
+	return n;
+}
+
+static int page_netlist(char *b, int max)
+{
+	int n=0;
+	n=sapp(b,n,max,HDR_HTML);
+	n=sapp(b,n,max,HEAD);
+	n=sapp(b,n,max,"<style>table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:3px 6px;border-bottom:1px solid #ddd;text-align:left}</style>"
+	               "<h2>Wi-Fi</h2><p>Networks found before the last connect (2.4 GHz), strongest first.</p>"
+	               "<table><tr><th>Name<th>dBm<th>Ch<th>MAC</tr><tbody id=t></tbody></table><p id=i></p>"
+	               "<p><a href='/wifi-ap'>Choose access point</a></p><p><a href='/'>&larr; Back</a></p>"
+	               "<script>fetch('/networks.txt').then(r=>r.text()).then(x=>{"
+	               "var l=x.split('\\n').filter(y=>y).map(y=>y.split(';')).sort((a,b)=>b[2]-a[2]);"
+	               "l.forEach(r=>{var o=t.insertRow();[r.slice(4).join(';')+(r[3]=='1'?' (open)':''),r[2],r[1],r[0]].forEach(v=>o.insertCell().textContent=v)});"
+	               "i.textContent=l.length+' access points'}).catch(e=>i.textContent='Failed: '+e.message)</script>");
+	return n;
+}
+
+static int set_ap(cli_t *c, int he)
+{
+	const char *pw, *ap, *r;
+	uint8_t mac[6];
+	int pn = hdr_str(c->buf, he, "X-OTA-Password", &pw);
+	int an = hdr_str(c->buf, he, "X-AP", &ap);
+	int aut = an == 4 && !strncmp(ap, "auto", 4);
+	if (!otapw_is_set()) r = RESP("403 Forbidden", "Refused: set an upload password on /update first");
+	else if (!otapw_check(pw, pn)) r = RESP("401 Unauthorized", "Refused: wrong or missing upload password");
+	else if (portal_ota_busy()) r = RESP("409 Conflict", "Refused: an upload is running");
+	else if (!aut && !mac_parse(ap, an, mac)) r = RESP("400 Bad Request", "Not a MAC address");
+	else {
+		join_pin_set(aut ? 0 : mac);
+		c->reboot_after = 1;
+		r = RESP("200 OK", "Saved, restarting. Back in ~15 s.");
+	}
+	return sapp(c->buf, 0, sizeof(c->buf), r);
+}
+
 /* ---------- request dispatch ---------- */
 static void handle_request(cli_t *c)
 {
@@ -371,11 +534,15 @@ static void handle_request(cli_t *c)
 	c->buf[c->blen < (int)sizeof(c->buf) ? c->blen : (int)sizeof(c->buf)-1] = 0;
 
 	if (gAp && !strncmp(c->buf, "POST /save", 10)) {
-		char ssid[33], psk[65];
+		char ssid[33], psk[65], ap[24];
+		uint8_t mac[6];
+		int apn;
 		int bodylen = c->blen - he;
 		form_field(c->buf+he, bodylen, "ssid", ssid, sizeof(ssid));
 		form_field(c->buf+he, bodylen, "psk",  psk,  sizeof(psk));
-		if (ssid[0]) {
+		apn = form_field(c->buf+he, bodylen, "ap", ap, sizeof(ap));
+		if (ssid[0] && (!apn || mac_parse(ap, apn, mac))) {
+			join_pin_set(apn ? mac : 0);
 			app_save_creds(ssid, psk, psk[0] ? 2 : 1);
 			n = page_saved(c->buf, sizeof(c->buf));
 			c->reboot_after = 1;
@@ -398,6 +565,19 @@ static void handle_request(cli_t *c)
 		n = page_status(c->buf, sizeof(c->buf));
 	} else if (!strncmp(c->buf, "GET /stove.txt", 14)) {
 		n = page_stove_txt(c->buf, sizeof(c->buf));
+	} else if (!strncmp(c->buf, "GET /datapoints.txt", 19)) {
+		c->list = 0;
+		n = list_fill(c);
+	} else if (!strncmp(c->buf, "GET /datapoints", 15)) {
+		n = page_datapoints(c->buf, sizeof(c->buf));
+	} else if (!gAp && !strncmp(c->buf, "POST /wifi-ap ", 14)) {
+		n = set_ap(c, he);
+	} else if (!strncmp(c->buf, "GET /networks.txt", 17)) {
+		n = page_networks(c->buf, sizeof(c->buf));
+	} else if (!gAp && !strncmp(c->buf, "GET /wifi ", 10)) {
+		n = page_netlist(c->buf, sizeof(c->buf));
+	} else if (!gAp && !strncmp(c->buf, "GET /wifi-ap", 12)) {
+		n = page_wifi(c->buf, sizeof(c->buf));
 	} else if (!strncmp(c->buf, "GET /update", 11)) {
 		n = page_update(c->buf, sizeof(c->buf));
 	} else if (gAp && !strncmp(c->buf, "GET /rescan", 11)) {
@@ -443,6 +623,7 @@ static void dns_reply(tstrSocketRecvMsg *r)
 /* ---------- socket callback ---------- */
 void portal_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg)
 {
+	if (join_sock_cb(sock, u8Msg, pvMsg)) return;
 	if (esphome_owns(sock)) { esphome_sock_cb(sock, u8Msg, pvMsg); return; }
 	MB.sock_evt = ((uint32_t)(uint8_t)sock << 16) | u8Msg;
 
@@ -538,11 +719,19 @@ void portal_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg)
 			else handle_request(c);   /* buffer full: serve what we have */
 		} break;
 		case SOCKET_MSG_SEND: {
+			if (c->list >= 0 && pvMsg && *(sint16 *)pvMsg < 0) {
+				cli_free(c);                       /* client gone mid-list; no close(), as for recv */
+				break;
+			}
 			if (c->txsent < c->txtotal) {          /* more page chunks to send */
 				int rem = c->txtotal - c->txsent;
 				int chunk = rem > TX_CHUNK ? TX_CHUNK : rem;
 				send(c->s, c->buf + c->txsent, (uint16)chunk, 0);
 				c->txsent += chunk;
+				break;
+			}
+			if (c->list >= 0) {                    /* next piece of the datapoint list */
+				tx_start(c, list_fill(c));
 				break;
 			}
 			{ uint8_t rb = c->reboot_after, rs = c->rescan_after;

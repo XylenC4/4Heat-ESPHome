@@ -11,7 +11,8 @@
    - remembered set for this board: poll it round-robin;
    - otherwise discover: query every id of the scan ranges once (read-only:
      A20000-21999, I20000-21999, I30000-30999, I40000-40999, I50000-50999) and
-     store the ids that answer, with the board identity (stove.c).
+     log every answer (scanlog.c) and store up to DP_MAX of the answering ids,
+     known ones first, with the board identity (stove.c).
    The identity is re-checked every 10 minutes and whenever the stove comes back
    after not answering; if it is unknown (board does not answer C10000), a set of
    which fewer than half answer for 3 rounds also triggers rediscovery. */
@@ -24,7 +25,7 @@ enum { LINK_WAIT, LINK_IDENT, LINK_SCAN, LINK_POLL };
 extern uint8_t  g_link_state;      /* LINK_* */
 extern uint8_t  g_link_present;    /* stove answered in the last round/scan */
 extern uint16_t g_disc_done, g_disc_total, g_disc_hits;
-extern uint8_t  g_disc_truncated;  /* more answering ids than DP_MAX */
+extern uint8_t  g_disc_truncated;  /* more answering ids than DP_MAX: only a selection is used */
 extern uint32_t g_link_rx_frames, g_link_tx_frames;
 extern uint16_t g_link_writes_ok, g_link_writes_failed;
 

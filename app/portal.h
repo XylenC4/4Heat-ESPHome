@@ -11,6 +11,8 @@ void portal_stop(void);
 void portal_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg);
 /* Drop (without close) a client slot whose socket id was reused by the WINC. */
 void portal_forget_sock(int8_t sock);
+/* A firmware upload is running or about to reboot: hands off the staging flash. */
+int  portal_ota_busy(void);
 /* Periodic: reap client slots that stopped getting socket events. */
 void portal_tick(uint32_t ms);
 

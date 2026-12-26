@@ -12,6 +12,15 @@ local, cloud-free setup experience, over-the-air updates, and a native
 - **Wi-Fi setup portal** — open SoftAP + captive portal with a **live network
   scan** (SSID + signal strength), manual SSID entry, and a **rescan** button.
 - **Persistent credentials** in flash, with automatic station reconnect.
+- **Access point selection** (`app/wifi_join.c`) for networks with several
+  access points of the same name. Three scans are merged, then the access
+  points are tried from strongest to weakest; the first where the DNS server
+  answers is used, or the strongest that gave an IP if DNS answers nowhere.
+  - A fixed access point (MAC address) can be set on `/wifi-ap` (needs the
+    upload password) or in the setup portal. If it can't be joined in 3
+    rounds, all are tried again.
+  - `/wifi` lists every network found before the last connect (2.4 GHz only).
+  - No connection within 5 min: reboot, which also resets the Wi-Fi chip.
 - **Web firmware update** (`/update`) — upload an app image; it is CRC-verified,
   staged, and applied by a small resident bootloader. Power-fail safe (an
   interrupted upload is never applied). Files that are not an app image linked
@@ -27,7 +36,8 @@ local, cloud-free setup experience, over-the-air updates, and a native
 - **Link check** — the module pings its gateway every 30 s and reboots itself
   (~5 s offline) after 3 missed replies, or after 5 min without an IP once
   the link had worked. It only arms after the first answered ping, so a
-  router that ignores pings never causes reboots. Reboots by the check are
+  router that ignores pings never causes reboots. It also reboots when the
+  Wi-Fi chip refuses 5 commands in a row (~10 s). Reboots by the check are
   counted in the debug mailbox (`0x20007C94`: reboots << 16 | armed << 15 |
   misses).
 - **Home Assistant via the ESPHome native API** (TCP 6053, plaintext) — no
@@ -52,7 +62,9 @@ local, cloud-free setup experience, over-the-air updates, and a native
   stove is hardcoded. The board is identified first; on a board seen for the
   first time every ID in A20000–21999 and I20000–21999 / 30000–30999 /
   40000–40999 / 50000–50999 is queried once (about 11 minutes) and every ID that answers
-  becomes a Home Assistant entity (see *Known datapoints* below). The set
+  is listed on `/datapoints` with its name (if known) and value. Up to 128 of
+  them become Home Assistant entities: known IDs first, then unknown read-only
+  ones, then unknown settings (see *Known datapoints* below). The set
   is remembered in flash with the board identity, so after a power cycle it is
   polled straight away (values unknown until the stove answers). A different
   board (new identity, or most stored IDs no longer answering) is rediscovered
@@ -96,7 +108,7 @@ local, cloud-free setup experience, over-the-air updates, and a native
   parameters (within the control's range) and those three commands are
   accepted; anything else is refused and the control snaps back.
 - **Status page** shows the link state, whether Home Assistant is connected, and
-  has a *Rediscover stove datapoints* button; `GET /stove.txt` lists the link state
+  has a *Rediscover stove datapoints* button; `/datapoints` shows the full result of the last discovery (kept in the OTA staging flash, so a firmware upload clears it), `GET /datapoints.txt` the same as text; `GET /stove.txt` lists the link state
   (incl. confirmed/failed writes and `ha=` connected API clients) and every raw value.
 - **Status LEDs** (all three on the module):
 
@@ -110,9 +122,13 @@ local, cloud-free setup experience, over-the-air updates, and a native
   (Configuration section, 0–100 %, 0 = all off). It is hardware PWM, so there is no
   flicker, and the value is kept across power cycles (saved 10 s after the last change).
 
-> Not yet verified on a real stove: whether every controller board stays silent
-> for IDs it does not have (if it answers all of them, discovery stops at 128
-> datapoints and `/stove.txt` shows `trunc=1`), how each board confirms writes,
+> Seen on one real stove board: it answers 5197 of the 7000 IDs. Its settings
+> are B20001–B20197; the read-only IDs are only 256 values, repeated every 256
+> IDs, with I4xxxx showing them in binary and I5xxxx times 100. The names in
+> the table below do not all fit it: temperatures that change while it heats
+> are at J30070–J30073, while J30005, J30006 and J30017 stay 0.
+>
+> Not yet verified on a real stove: how each board confirms writes,
 > and whether older boards use the same on/off/unblock commands. A test-only build
 > (`EXTRA=-DSTOVE_SIM ./build.sh ...`) replaces the UART with a simulated board
 > configured via `POST /stove-sim`; never ship it.
@@ -187,30 +203,33 @@ gives SWD access over Wi-Fi, so the module can be debugged or recovered
 without opening it. The module's firmware does not know about it and runs
 the same with or without the ESP32.
 
-After the ESP32 powers up it:
+After the ESP32 powers up, or the module is reset by its button or power, it:
 
-1. checks the module over SWD (read-only, the module keeps running): the
-   firmware state from its debug mailbox and the Wi-Fi name and password from
-   its flash;
-2. if the module is on its home network, joins that network as `4heat-swd`;
-   if the module is in setup mode, has no Wi-Fi credentials, cannot be read
-   over SWD, or joining fails, opens its own access point **`4Heat-SWD`**
-   (open, the ESP32 is at `192.168.4.1`);
-3. serves the HTTP API below for 5 minutes, kept open as long as it is being
+1. opens its own access point **`4Heat-swd`** (no password, the ESP32 is at
+   `192.168.4.1`); it never joins another network;
+2. serves the HTTP API below for 5 minutes, kept open as long as it is being
    used (each request keeps it open for at least 2 more minutes);
-4. turns Wi-Fi off, releases the SWD lines and idles at a low clock
-   (about 10–15 mA), checking every 50 ms whether the module's nRESET went
-   low — press the module's reset button or power-cycle it to open a new
-   window. (Sleep modes are not used: on the C6 they disturbed nRESET or
-   were reset by the chip's watchdog.)
+3. turns Wi-Fi off, releases the SWD lines and goes into deep sleep
+   (`tools/swd_sleep.py`). A timer wakes it every 10 s to read the firmware's
+   loop counter and the reset cause over SWD; if the module was reset by its
+   button or power it opens a new window. Reboots by the firmware itself
+   (update, link check, watchdog) do not. nRESET is not used as the wake-up
+   pin: that drives pulls on it and can keep the module in reset.
+
+If the module's firmware is not running, a press of the reset button is not
+noticed; switch the power off and on instead, that always opens a window.
+
+> Measured with a build that still joined the home network: over 45 s of deep
+> sleep the module answered 22 of 22 page loads, and a firmware update
+> did not open a window. The access point of this version was tested. Not yet
+> confirmed on hardware: the wake-up by the reset button.
 
 Whenever the ESP32 is not in the middle of a request, SWDIO, SWCLK and nRESET
 are inputs without pulls, the same as nothing being connected.
 
 Every request needs `?key=4Heat` (`KEY` in `tools/swd_wifi.py`). The key is
-public, so it only keeps out accidental requests; anyone on the network who
-knows it gets full control of the module during a window, including reading
-its Wi-Fi password.
+public and the access point is open, so during a window anyone in radio range
+gets full control of the module, including reading its Wi-Fi password.
 
 | Request                                   | Does                                              |
 |-------------------------------------------|---------------------------------------------------|
@@ -226,7 +245,7 @@ its Wi-Fi password.
 | `POST /restart`                           | restart the ESP32 (loads updated files)           |
 
 ```sh
-K=4Heat; E=http://4heat-swd              # or the ESP32's IP
+K=4Heat; E=http://192.168.4.1            # connected to 4Heat-swd
 curl "$E/status?key=$K"
 curl -o backup.bin "$E/read?key=$K"    # full flash backup
 curl --data-binary @build/fw.bin "$E/flash?key=$K&addr=0x2000"
@@ -247,7 +266,7 @@ updated file still fails to load after `/restart`, `main.py` puts the `.bak`
 files back and restarts, so Wi-Fi access survives a bad update:
 
 ```sh
-for f in dumplib.py samd_flash.py cmsis_dap.py swd_wifi.py; do
+for f in dumplib.py samd_flash.py cmsis_dap.py swd_sleep.py swd_wifi.py; do
   curl --data-binary @tools/$f "$E/put?key=$K&file=$f"
 done
 curl --data-binary @tools/swd_main.py "$E/put?key=$K&file=main.py"
@@ -272,7 +291,6 @@ Then:
 ```sh
 OO=$HOME/opt/openocd
 $OO/bin/openocd -s $OO/share/openocd/scripts -f tools/openocd-4heat-dap.cfg
-# (another host: -c "set DAP_HOST 192.168.178.57" before -f)
 gdb-multiarch build/fw.elf -ex "target extended-remote :3333"
 ```
 
@@ -324,7 +342,7 @@ session cannot leave the module stopped or crash it later.
 First install on the ESP32 (MicroPython 1.29 or later) over USB:
 
 ```sh
-mpremote cp tools/dumplib.py tools/samd_flash.py tools/cmsis_dap.py tools/swd_wifi.py : \
+mpremote cp tools/dumplib.py tools/samd_flash.py tools/cmsis_dap.py tools/swd_sleep.py tools/swd_wifi.py : \
   + cp tools/swd_main.py :main.py + reset
 ```
 
@@ -342,7 +360,7 @@ the ESP32, see above). `build/fw.elf` must match the firmware on the module.
 - **Debug mailbox** at `0x20007C00` (`app/dbg.h`): magic, state (5 = STA
   with IP, 3 = setup AP, 4 = connecting), loop tick, last log text at
   `+0x34`, link check at `+0x94`. Readable while the firmware runs:
-  `curl -o mb.bin "http://4heat-swd/read?key=4Heat&addr=0x20007C00&len=0x98"`.
+  `curl -o mb.bin "http://192.168.4.1/read?key=4Heat&addr=0x20007C00&len=0x98"`.
 - **Force a Wi-Fi link drop** (tests the reconnect path): stop at a safe
   point outside the Wi-Fi driver, then send the driver's disconnect request.
   `m2m_wifi_disconnect()` itself is removed by the linker, so call `hif_send`
@@ -377,12 +395,21 @@ the ESP32, see above). `build/fw.elf` must match the firmware on the module.
 - Not tested: setting a new password in setup mode without the old one, and
   `POST /save` (Wi-Fi settings) being ignored outside setup mode.
 - **Wi-Fi chip degrades after a connection flood while the core is
-  halted** (see the halt table above). After resuming, connections complete
-  but the servers never answer; closing sockets 4-6 by force or recreating
-  the web listener did not help, only a reset of the chip does. The link
-  check reboots the module once the chip stops answering pings (~3.5 min
-  after resuming in the test), but does not notice "online, servers dead"
-  by itself.
+  stopped** (see the halt table above; measured with a test build that stalls
+  the main loop). Two forms:
+  - 45 s with new connections every 2 s: the chip refuses every command. The
+    link check notices and the module was back ~25 s after the stall (~2 min
+    before this check).
+  - 2 min with new connections every 10 s: every second page load fails, all
+    of them after ~3.5 min. The link check did **not** notice this within the
+    4.5 min observed. Cause unknown.
+- **A fixed access point is not guaranteed.** The Wi-Fi chip's driver can only
+  be told a channel. If several access points of the network share one, the
+  chip chooses; the module checks the MAC address and tries again.
+- Access point selection was tested on hardware in automatic mode with two
+  access points on one channel at about -90 dBm (once it needed about 1:45 min
+  to connect). A fixed MAC, switching between access points and the 5 min
+  reboot were only tested in a simulation.
 - The link check's "no IP for 5 min" reboot path has not been tested.
 
 ## Flash map
@@ -391,10 +418,11 @@ the ESP32, see above). `build/fw.elf` must match the firmware on the module.
 |-----------|-----------------------------|
 | `0x00000` | bootloader (8 KB)           |
 | `0x02000` | application                 |
-| `0x20000` | OTA staging                 |
+| `0x20000` | OTA staging, between uploads the list of the last discovery |
 | `0x3E000` | config (Wi-Fi credentials)  |
 | `0x3E400` | remembered stove datapoints |
 | `0x3E800` | firmware upload password    |
+| `0x3E900` | fixed Wi-Fi access point    |
 | `0x3EC00` | LED brightness              |
 | `0x3F000` | reserved (EEPROM emulation area set in the NVM user row; not erasable by the app) |
 

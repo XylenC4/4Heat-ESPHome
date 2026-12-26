@@ -8,6 +8,7 @@
 #include "samd21_regs.h"
 #include "dbg.h"
 #include "ota_check.h"
+#include "scanlog.h"
 
 static uint32_t g_off;                    /* bytes flushed to staging */
 static uint32_t g_total;
@@ -33,6 +34,7 @@ static void flush_row(void)
 
 void ota_begin(uint32_t total)
 {
+	scanlog_abort();                          /* the list lives in the staging flash */
 	g_off = 0; g_fill = 0; g_total = total;
 	g_active = total != 0 && total <= STAGE_MAX;   /* else: ignore the body */
 	MB.d1 = total;
