@@ -108,21 +108,33 @@ static uint32_t fnv1a(const char *p, int n)
 	return h ? h : 1;               /* 0 means "no identity" */
 }
 
-/* 12-char value -> number. Some boards prefix diagnostics with "SYEVO".
+/* The first digit of an ID is the format of the value: 2 = unsigned, 3 = signed,
+   4 = binary digits, 5 = signed 1/100; a '-' stands before the last digits.
+   12-char value -> number. Some boards prefix diagnostics with "SYEVO".
    Returns 0 if the field is not numeric. */
 int stove_parse_val(const char *v, int32_t *out)
 {
-	int i = 0, n = 12;
+	int i = 0, n = 12, neg = 0;
 	uint32_t x = 0;
 	if (!memcmp(v, "SYEVO", 5)) i = 5;
 	if (i >= n) return 0;
 	for (; i < n; i++) {
 		uint32_t d;
+		if (v[i] == '-' && !x && !neg && i < n - 1) { neg = 1; continue; }
 		if (v[i] < '0' || v[i] > '9') return 0;
 		d = (uint32_t)(v[i] - '0');
-		if (x > (0x7FFFFFFFu - d) / 10u) x = 0x7FFFFFFFu; else x = x * 10u + d;
+		if (x > 214748364u || (x == 214748364u && d > 7u)) x = 0x7FFFFFFFu; else x = x * 10u + d;
 	}
-	*out = (int32_t)x;
+	*out = neg ? -(int32_t)x : (int32_t)x;
+	return 1;
+}
+
+/* The same for one endpoint: settings are 16-bit signed, but read in the
+   unsigned format (65531 = -5). Read-only counters may really be that large. */
+int stove_decode(uint32_t key, const char *v, int32_t *out)
+{
+	if (!stove_parse_val(v, out)) return 0;
+	if (DP_LETTER(key) == 'B' && DP_ID(key) < 30000u && *out > 32767 && *out < 65536) *out -= 65536;
 	return 1;
 }
 
@@ -153,7 +165,7 @@ static void on_frame(const uint8_t *f)
 	{
 		int d = stove_find(DP_KEY(f[0], id));
 		int32_t v;
-		if (d >= 0 && stove_parse_val((const char *)f + 6, &v)) stove_set_value(d, 1, v);
+		if (d >= 0 && stove_decode(DP_KEY(f[0], id), (const char *)f + 6, &v)) stove_set_value(d, 1, v);
 	}
 }
 
@@ -390,7 +402,7 @@ static void write_done(void)
 	if (w.l == 'B') {                              /* show the confirmed (or old) value */
 		int d = stove_find(DP_KEY('B', w.id));
 		int32_t v;
-		if (s_got && d >= 0 && stove_parse_val(s_r_val, &v)) stove_set_value(d, 1, v);
+		if (s_got && d >= 0 && stove_decode(DP_KEY('B', w.id), s_r_val, &v)) stove_set_value(d, 1, v);
 		else if (d >= 0) g_dp[d].dirty = 1;        /* HA control snaps back */
 	}
 	if (s_got) { g_link_writes_ok++; mb_log("stove: write confirmed"); }
@@ -500,7 +512,7 @@ static void take_answer(void)
 {
 	uint32_t key = DP_KEY(s_q_letter + 1, s_q_id);
 	int32_t v;
-	if (!s_got || !stove_parse_val(s_r_val, &v)) return;
+	if (!s_got || !stove_decode(key, s_r_val, &v)) return;
 	stove_set_value(stove_find(key), 1, v);
 	ep_seen(key, v);
 }

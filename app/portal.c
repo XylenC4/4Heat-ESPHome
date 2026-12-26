@@ -32,7 +32,7 @@ extern int  ota_finalize(void);
 extern const char *ota_http_page(void);
 
 #define NCLI 3
-enum { LIST_DP, LIST_WLOG, LIST_CHANGES };
+enum { LIST_DP, LIST_SHORT, LIST_WLOG, LIST_CHANGES };
 typedef struct {
 	SOCKET  s;
 	uint16_t session;          /* driver session id at accept (ids get reused) */
@@ -407,11 +407,16 @@ static int page_stove_txt(char *b, int max)
 /* One line per answer of the last discovery: "id;raw;name;readable value;flags",
    flags: e = offered to ESPHome, n = named by the user, =J30070 = repeats that one.
    Sent in pieces of one buffer each (c->list = next entry). */
+/* LIST_SHORT: "*J30256-30511" stands for rows that only repeat others; the page
+   fills them in by the rule of ep_canon() / ep_value(). */
+#define LIST_WORK 512u         /* rows looked at per piece: keeps the main loop going */
+static int run_end(char *b, int n, int max, uint32_t key){ b[n++]='-'; n=iapp(b,n,max,(int)DP_ID(key)); b[n++]='\n'; return n; }
 static int list_fill(cli_t *c)
 {
 	char *b = c->buf;
 	int max = sizeof(c->buf), n = 0;
-	uint32_t cnt = scanlog_count();
+	uint32_t cnt = scanlog_count(), end = (uint32_t)c->list + LIST_WORK;
+	uint32_t run = 0;                         /* last key of the open range of repeats */
 	if (c->lkind == LIST_WLOG) return wifilog_fill(b, max, &c->list);
 	if (c->lkind == LIST_CHANGES) return ep_changes_fill(b, max, &c->list);
 	if (c->list == 0) {
@@ -422,17 +427,24 @@ static int list_fill(cli_t *c)
 		n=iapp(b,n,max,stove_user_set()); b[n++]=';';
 		n=iapp(b,n,max,DP_MAX); b[n++]='\n';
 	}
-	for (; (uint32_t)c->list < cnt && n < max-160; c->list++) {
+	for (; (uint32_t)c->list < cnt && n < max-160 && (uint32_t)c->list < end; c->list++) {
 		const scanent_t *e = scanlog_get((uint32_t)c->list);
 		const dpinfo_t *d = dpinfo_find(DP_ID(e->key));
 		const char *txt = 0;
 		uint32_t v = 0;
 		const char *own = dpname_get(e->key);
 		uint32_t canon = ep_canon(e->key);
-		int k, num, dp = stove_find(e->key);
+		int k, num = ep_value(e, &v), dp = stove_find(e->key);
+		if (c->lkind == LIST_SHORT && canon != e->key && num && !own && !d && dp < 0) {
+			if (run && e->key == run + 1u) { run++; continue; }
+			if (run) n = run_end(b,n,max,run);
+			b[n++]='*'; b[n++]=DP_LETTER(e->key); n=iapp(b,n,max,(int)DP_ID(e->key));
+			run = e->key;
+			continue;
+		}
+		if (run) { n = run_end(b,n,max,run); run = 0; }
 		b[n++] = DP_LETTER(e->key);
 		n=iapp(b,n,max,(int)DP_ID(e->key)); b[n++]=';';
-		num = ep_value(e, &v);
 		if (num) n=iapp(b,n,max,(int)v);
 		else for (k=0;k<12;k++) { char ch=e->val[k]; b[n++] = (ch>' ' && ch<0x7F && ch!=';') ? ch : '?'; }
 		b[n++]=';';
@@ -443,7 +455,7 @@ static int list_fill(cli_t *c)
 			if (num && d->opts) txt = dpinfo_text(d, v);
 			if (txt) n=sapp(b,n,max,txt);
 			else if (num) {
-				if (d->flags & DPF_CENTI) { n=iapp(b,n,max,(int)(v/100u)); b[n++]='.'; b[n++]=(char)('0'+v/10u%10u); b[n++]=(char)('0'+v%10u); }
+				if (d->flags & DPF_CENTI) { uint32_t a = (int32_t)v < 0 ? 0u-v : v; if (a != v) b[n++]='-'; n=iapp(b,n,max,(int)(a/100u)); b[n++]='.'; b[n++]=(char)('0'+a/10u%10u); b[n++]=(char)('0'+a%10u); }
 				else n=iapp(b,n,max,(int)v);
 				if (d->unit) { b[n++]=' '; n=sapp(b,n,max,d->unit); }
 			}
@@ -454,6 +466,7 @@ static int list_fill(cli_t *c)
 		if (canon != e->key) { b[n++]='='; b[n++]=DP_LETTER(canon); n=iapp(b,n,max,(int)DP_ID(canon)); }
 		b[n++]='\n';
 	}
+	if (run) n = run_end(b,n,max,run);
 	if ((uint32_t)c->list >= cnt) c->list = -1;      /* that was the last piece */
 	return n;
 }
@@ -490,7 +503,10 @@ static const char PAGE_DATAPOINTS[] = HDR_HTML_S HEAD_S
 "var get=u=>fetch(u).then(r=>r.text()).then(x=>x.trim().split('\\n'));"
 "function chg(l){M={};l.slice(1).forEach(y=>{y=y.split(';');M[y[0]]=y.slice(1)});"
 "R.forEach(r=>{var c=M[r[0]],v=c&&c[1].split(',')[0];if(c&&v!=r[1]){r[3]=r[3].startsWith(r[1])?v+r[3].slice(r[1].length):'';r[1]=v}})}"
-"function load(){return get('/datapoints.txt').then(l=>{S=l.shift().slice(1).split(';');R=l.map(y=>y.split(';'));return get('/changes.txt')}).then(l=>{chg(l);draw()}).catch(e=>$('i').textContent='Failed: '+e.message)}"
+"function fill(l){var V={},Z=[];R=[];l.forEach(y=>{if(y[0]!='*'){y=y.split(';');V[y[0]]=y[1];R.push(y);return}"
+"var a=y.slice(2).split('-'),i=+a[0],r;for(;i<=a[1];i++){r=[y[1]+i,'','','','=J'+(30000+i%10000%256)];R.push(r);Z.push([r,i])}});"
+"Z.forEach(z=>{var v=V[z[0][4].slice(1)];z[0][1]=z[1]<3e4&&v<0?+v+65536+'':z[1]<4e4?v:z[1]<5e4?(+v).toString(2):v*100+''})}"
+"function load(){return get('/datapoints.txt?short').then(l=>{S=l.shift().slice(1).split(';');fill(l);return get('/changes.txt')}).then(l=>{chg(l);draw()}).catch(e=>$('i').textContent='Failed: '+e.message)}"
 "['all','chg','esp'].forEach(x=>$(x).onclick=()=>{F=x;draw()});load();"
 "setInterval(()=>{if(!document.hidden&&R.length)get('/changes.txt').then(l=>{chg(l);if(F!='all')draw()}).catch(()=>0)},3e4)</script>";
 
@@ -674,6 +690,9 @@ static void handle_request(cli_t *c)
 		n = page_status(c->buf, sizeof(c->buf));
 	} else if (!strncmp(c->buf, "GET /stove.txt", 14)) {
 		n = page_stove_txt(c->buf, sizeof(c->buf));
+	} else if (!strncmp(c->buf, "GET /datapoints.txt?short", 25)) {
+		c->list = 0; c->lkind = LIST_SHORT;
+		n = list_fill(c);
 	} else if (!strncmp(c->buf, "GET /datapoints.txt", 19)) {
 		c->list = 0;
 		n = list_fill(c);

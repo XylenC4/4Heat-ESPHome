@@ -43,6 +43,7 @@ void stove_link_tick(uint32_t ms);
 int  stove_link_autoselect(void);  /* choose the ESPHome set automatically again; 0 = no list */
 int  stove_link_known_board(void); /* the set belongs to the connected board, as far as known */
 int  stove_parse_val(const char *val12, int32_t *out);   /* 0 = not a number */
+int  stove_decode(uint32_t key, const char *val12, int32_t *out);
 void stove_link_rescan(void);      /* forget nothing yet; rediscover now */
 
 /* Queue a write; it goes out between queries, is retried 3x and the board's

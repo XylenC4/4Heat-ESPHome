@@ -121,13 +121,14 @@ void ep_seen(uint32_t key, int32_t v)
 	uint16_t k = pack(c);
 	int i, n;
 	if (c != key && DP_ID(key) >= 40000u) return;      /* another format of the value */
+	if (c != key && DP_ID(key) < 30000u && v > 32767) v -= 65536;   /* unsigned format of the signed value */
 	n = newest(k);
 	if (n >= 0) {
 		if (H.v[n].val == v) return;
 		changes = H.v[n].changes;
 	} else {                                           /* first change: compare with the discovery */
 		int32_t old, li = scanlog_find(c);
-		if (li < 0 || !stove_parse_val(scanlog_get((uint32_t)li)->val, &old) || old == v) return;
+		if (li < 0 || !stove_decode(c, scanlog_get((uint32_t)li)->val, &old) || old == v) return;
 		if (H.n + 2u > EP_POOL && !make_room(k)) return;
 		add(k, old, 1, 0, T_NEVER);
 	}
@@ -143,12 +144,14 @@ int ep_value(const scanent_t *e, uint32_t *v)
 	int n = newest(pack(c));
 	if (c == e->key || DP_ID(e->key) < 40000u) {
 		if (n >= 0) x = H.v[n].val;
-		else if (!stove_parse_val((c == e->key ? e : scanlog_get(s_j0 + DP_ID(c) - J0))->val, &x)) return 0;
+		else if (!stove_decode(c, (c == e->key ? e : scanlog_get(s_j0 + DP_ID(c) - J0))->val, &x)) return 0;
+		if (c != e->key && DP_ID(e->key) < 30000u && x < 0) x += 65536;
 		*v = (uint32_t)x;
 		return 1;
 	}
 	if (n >= 0) x = H.v[n].val;
 	else if (!stove_parse_val(scanlog_get(s_j0 + DP_ID(c) - J0)->val, &x)) return 0;
+	if (DP_ID(e->key) >= 50000u && (x > 21474836 || x < -21474836)) return 0;
 	if (DP_ID(e->key) >= 50000u) { *v = (uint32_t)x * 100u; return 1; }
 	if ((uint32_t)x > 511u) return 0;
 	for (*v = 0, m = 1, b = (uint32_t)x; b; b >>= 1, m *= 10u) if (b & 1u) *v += m;   /* binary digits */
@@ -186,7 +189,8 @@ int ep_changes_fill(char *b, int max, int32_t *pos)
 		for (i = *pos; i >= 0; i--) {
 			const hv_t *x = &H.v[i];
 			if (x->k != h->k) continue;
-			b[n++] = ';'; n = num(b, n, (uint32_t)x->val);
+			b[n++] = ';'; if (x->val < 0) b[n++] = '-';
+			n = num(b, n, x->val < 0 ? 0u - (uint32_t)x->val : (uint32_t)x->val);
 			b[n++] = ','; n = num(b, n, x->times); b[n++] = ',';
 			if (x->t == T_NEVER) b[n++] = '-'; else n = num(b, n, now >= x->t ? now - x->t : 0u);
 		}

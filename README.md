@@ -88,21 +88,26 @@ local, cloud-free setup experience, over-the-air updates, and a native
   Chosen or named endpoints are enabled in Home Assistant by default. Both
   are kept in flash. Home Assistant is disconnected briefly to read the new
   list. *Automatic selection* goes back to the default choice.
+- **IDs and number formats** — the first digit of an ID is the format of the
+  value, the other four are the endpoint: `2` unsigned, `3` signed, `4` binary
+  digits, `5` signed with two decimals. `J20017`, `J30017` and `J50017` are one
+  reading. Settings (`B2xxxx`) from 32768 to 65535 are shown as negative numbers
+  (65531 = −5).
 - **Known datapoints** (`app/dpinfo.c`) — IDs the table knows get a name,
   unit and type, and only take effect if the stove actually answers them:
-  - sensors with units: exhaust / room / boiler / puffer temperature (°C),
+  - sensors with units: exhaust / room / boiler water / boiler (tank) temperature (°C),
     water pressure, fan speeds, hours until service, active setpoint, …
   - text sensors: **State** (Off, Ignition, Running, Modulation, Standby, …),
     **Error** ("No error", "Ignition failed", "Door open", …), **Combustion
-    phase** (Off, Ignition, Power 1–5, Modulation, …), water pump / auger on/off;
+    phase** (Off, Ignition, Power 1–5, Modulation, …), water pump on/off;
     a code without text shows as e.g. "Code 35";
   - selects: **Power level** (P1–P6, Auto), **Room fan level** and **Ducted
     fan level** (1–6, Auto). Most boards use 7 = Auto; a stove with 5 power
     levels may use 6 = Auto and then shows Auto as "P6";
   - numbers: **Room temperature setpoint** (5–35 °C), **Boiler target
     temperature** (30–90 °C);
-  - reported on single board models only, so disabled by default: hot water
-    temperature and target, buffer target, fuel mode (pellet / wood / combi),
+  - reported on single board models only, so disabled by default: return and
+    outside temperature, oxygen, hot water temperature and target, buffer target, fuel mode (pellet / wood / combi),
     boiler range limits.
 
   Unknown IDs keep their raw name (e.g. `J30015`, raw value) and are
@@ -126,7 +131,7 @@ local, cloud-free setup experience, over-the-air updates, and a native
   parameters (within the control's range) and those three commands are
   accepted; anything else is refused and the control snaps back.
 - **Status page** shows the link state, whether Home Assistant is connected, and
-  has a *Rediscover stove datapoints* button; `/datapoints` lists all endpoints (kept in the OTA staging flash; after a firmware upload they are discovered again by themselves), `GET /datapoints.txt` and `GET /changes.txt` the same as text; `GET /stove.txt` lists the link state
+  has a *Rediscover stove datapoints* button; `/datapoints` lists all endpoints (kept in the OTA staging flash; after a firmware upload they are discovered again by themselves), `GET /datapoints.txt` and `GET /changes.txt` the same as text (the page itself loads `/datapoints.txt?short`, where ranges like `*J30256-30999` stand for IDs that only repeat others); `GET /stove.txt` lists the link state
   (incl. confirmed/failed writes and `ha=` connected API clients) and every raw value.
 - **Status LEDs** (all three on the module):
 
