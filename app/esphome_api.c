@@ -63,7 +63,7 @@
 #define API_VER_MINOR 10
 
 /* firmware version, shown on Home Assistant's device page (DeviceInfo) */
-#define FW_VERSION     "1.7.2"
+#define FW_VERSION     "1.8.0"
 
 #define KEY_BTN_ON     9u      /* datapoint keys have a letter in bits 24..31 */
 #define KEY_BTN_OFF    10u
@@ -94,7 +94,7 @@
 #define IDX_DP0     (NBTN + 2)
 static uint8_t gLedPush, gClimPush;   /* push these states on the next tick */
 
-static const dpinfo_t *dp_info(int j){ return dpinfo_find(DP_ID(g_dp[j].key)); }
+static const dpinfo_t *dp_info(int j){ return dpinfo_find(g_dp[j].key); }
 /* B datapoint the table knows as a select or number */
 static int is_control(int j){
 	const dpinfo_t *i = dp_info(j);
@@ -107,7 +107,7 @@ static int prim_kind(int j){
 	if (i && (i->kind == DPK_TEXT || i->kind == DPK_SELECT)) return DPK_TEXT;
 	return DPK_SENSOR;
 }
-static int has_raw_number(int j){ return DP_LETTER(g_dp[j].key) == 'B' && !is_control(j); }
+static int has_raw_number(int j){ return DP_LETTER(g_dp[j].key) == 'B' && !is_control(j) && !stove_link_readonly(); }
 static int n_raw(void){ int j, n = 0; for (j=0;j<(int)g_dp_count;j++) if (has_raw_number(j)) n++; return n; }
 static int nent(void) { return IDX_DP0 + (int)g_dp_count + n_raw(); }
 static int nth_raw(int k){ int j; for (j=0;j<(int)g_dp_count;j++) if (has_raw_number(j) && k-- == 0) return j; return -1; }
@@ -120,7 +120,7 @@ static float dp_float(int j){
 static int clim_state(void){ return stove_find(DP_KEY('J', DPID_STATE)); }
 static int clim_sp(void){ int j = stove_find(DP_KEY('B', DPID_SETPOINT)); return j >= 0 ? j : stove_find(DP_KEY('B', DPID_SETPOINT2)); }
 static int clim_room(void){ int j = stove_find(DP_KEY('J', DPID_ROOM_TEMP)); return j >= 0 ? j : stove_find(DP_KEY('J', DPID_ROOM_TEMP2)); }
-static int clim_avail(void){ return clim_state() >= 0 && clim_sp() >= 0; }
+static int clim_avail(void){ return !stove_link_readonly() && clim_state() >= 0 && clim_sp() >= 0; }
 static int clim_uses(int j){ return j == clim_state() || j == clim_sp() || j == clim_room(); }
 /* stove state code -> thermostat mode (what the stove is heading for) and action */
 static uint32_t st_mode(uint32_t s){ return (s == 0 || s == 7 || s == 8 || s == 9) ? CLIMATE_OFF : CLIMATE_HEAT; }
@@ -287,6 +287,7 @@ static void send_list_idx(apicli_t *c, int idx){
 	pbuf p; pb_init(&p, gScratch, sizeof(gScratch));
 	if (idx < NBTN) {                                 /* stove command buttons */
 		int b = idx;
+		if (stove_link_readonly()) return;
 		pb_string(&p, 1, btn_oid[b]);
 		pb_fixed32(&p, 2, KEY_BTN_ON + (uint32_t)b);
 		pb_string(&p, 3, btn_name[b]);

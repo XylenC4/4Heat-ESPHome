@@ -31,11 +31,16 @@ typedef struct {
 	uint16_t min, max;         /* DPK_NUMBER range */
 } dpinfo_t;
 
-const dpinfo_t *dpinfo_find(uint32_t id);
+/* Entry for a datapoint key (DP_KEY). The controller board decides which table
+   is used (stove_link_board()). */
+const dpinfo_t *dpinfo_find(uint32_t key);
 /* text for a code, or 0 if the table has none */
 const char *dpinfo_text(const dpinfo_t *i, uint32_t code);
 /* code for a text (select command); returns -1 if unknown */
 int32_t dpinfo_code(const dpinfo_t *i, const uint8_t *text, uint32_t len);
+
+/* Boards with a table of their own, by the hash of their product code. */
+#define BOARD_CLIMA600    0x93C75E65u   /* "SYEVO0000552": heating circuit controller, not a stove */
 
 /* well-known IDs used by the thermostat entity and the red LED */
 #define DPID_STATE        30001u

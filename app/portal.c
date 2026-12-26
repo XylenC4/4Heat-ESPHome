@@ -344,6 +344,19 @@ static int page_saved(char *b, int max)
 	return n;
 }
 
+/* identification text without leading zeros; only harmless characters */
+static int info_app(char *b, int n, int max, int i)
+{
+	const char *t = stove_link_info(i);
+	if (!*t) return sapp(b,n,max,"?");
+	while (*t == '0' && t[1]) t++;
+	for (; *t && n < max-1; t++)
+		b[n++] = (*t>='0'&&*t<='9')||(*t>='A'&&*t<='Z')||(*t>='a'&&*t<='z')||*t=='.'||*t=='-'||*t=='/'||*t==':' ? *t : '_';
+	b[n] = 0;
+	return n;
+}
+static const char *const k_infos[BOARD_INFOS] = { "product", "version", "revision", "firmware", "date" };
+
 static int page_status(char *b, int max)
 {
 	int n=0, i;
@@ -366,6 +379,15 @@ static int page_status(char *b, int max)
 		n=sapp(b,n,max,"not answering (");
 		n=iapp(b,n,max,(int)g_dp_count);
 		n=sapp(b,n,max," datapoints remembered)");
+	}
+	if (*stove_link_info(0)) {
+		n=sapp(b,n,max,"</p><p>Controller: ");
+		if (stove_link_board() == BOARD_CLIMA600) n=sapp(b,n,max,"Clima600, only read, ");
+		for (i=0;i<BOARD_INFOS;i++) {
+			if (i) n=sapp(b,n,max,", ");
+			n=sapp(b,n,max,k_infos[i]); n=sapp(b,n,max," ");
+			n=info_app(b,n,max,i);
+		}
 	}
 	n=sapp(b,n,max,"</p><p>Home Assistant (ESPHome API): ");
 	if (esphome_clients() > 0) { n=sapp(b,n,max,"connected ("); n=iapp(b,n,max,esphome_clients()); n=sapp(b,n,max,")"); }
@@ -396,6 +418,8 @@ static int page_stove_txt(char *b, int max)
 	n=sapp(b,n,max," wr_ok=");   n=iapp(b,n,max,(int)g_link_writes_ok);
 	n=sapp(b,n,max," wr_fail="); n=iapp(b,n,max,(int)g_link_writes_failed);
 	n=sapp(b,n,max," ha="); n=iapp(b,n,max,esphome_clients());
+	n=sapp(b,n,max," readonly="); n=iapp(b,n,max,stove_link_readonly());
+	for (i=0;i<BOARD_INFOS;i++) { n=sapp(b,n,max," "); n=sapp(b,n,max,k_infos[i]); n=sapp(b,n,max,"="); n=info_app(b,n,max,i); }
 	n=sapp(b,n,max,"\n");
 	for (i=0; i<(int)g_dp_count && n < max-24; i++) {
 		char id[8];
@@ -435,7 +459,7 @@ static int list_fill(cli_t *c)
 	}
 	for (; (uint32_t)c->list < cnt && n < max-160 && (uint32_t)c->list < end; c->list++) {
 		const scanent_t *e = scanlog_get((uint32_t)c->list);
-		const dpinfo_t *d = dpinfo_find(DP_ID(e->key));
+		const dpinfo_t *d = dpinfo_find(e->key);
 		const char *txt = 0;
 		uint32_t v = 0;
 		const char *own = dpname_get(e->key);

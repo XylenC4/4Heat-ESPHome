@@ -63,6 +63,9 @@ static uint32_t s_now, s_next_at, s_reident_at;
 static uint8_t  s_force_scan;
 static uint32_t s_ident;            /* identity from the current IDENT (0 = none) */
 static uint8_t  s_tries;
+static char     s_info[BOARD_INFOS][13];   /* identification texts */
+static uint8_t  s_info_i;           /* text being asked for, 0 = the identity */
+static uint32_t s_info_for;         /* board they belong to */
 
 /* outstanding query */
 static uint8_t  s_wait;             /* waiting for a reply */
@@ -417,6 +420,7 @@ static void write_done(void)
 int stove_link_write(char letter, uint32_t id, uint32_t value)
 {
 	uint8_t i;
+	if (stove_link_readonly()) return -1;
 	if (letter == 'B') {
 		if (stove_find(DP_KEY('B', id)) < 0) return -1;      /* only discovered parameters */
 		if (value > 999999999u) return -1;
@@ -436,7 +440,7 @@ static void go_wait(uint32_t ms) { g_link_state = LINK_WAIT; s_next_at = s_now +
 static void go_ident(void)
 {
 	g_link_state = LINK_IDENT;
-	s_tries = 0; s_ident = 0;
+	s_tries = 0; s_ident = 0; s_info_i = 0;
 	send_query('C', 10000, T_IDENT_WAIT);
 }
 
@@ -475,7 +479,7 @@ static void after_ident(void)
 /* 0 = in the table of known IDs, 1 = unknown read-only, 2 = unknown setting */
 static int rank(uint32_t key)
 {
-	return dpinfo_find(DP_ID(key)) ? 0 : DP_LETTER(key) == 'J' ? 1 : 2;
+	return dpinfo_find(key) ? 0 : DP_LETTER(key) == 'J' ? 1 : 2;
 }
 
 /* Some boards answer thousands of IDs. Pick up to DP_MAX of the scan list for
@@ -552,7 +556,8 @@ static void scan_step(void)
 			}
 			ep_list_ready();
 			s_watch_i = 0;
-			stove_adopt(s_keys, pick_keys(), s_ident);
+			/* no identity answer this time: a read-only board stays read-only */
+			stove_adopt(s_keys, pick_keys(), s_ident || !stove_link_readonly() ? s_ident : stove_ident());
 			s_was_absent = 0;
 			go_poll();
 			return;
@@ -630,11 +635,35 @@ static void poll_step(void)
 	poll_query();
 }
 
+uint32_t stove_link_board(void) { return s_ident ? s_ident : stove_ident(); }
+int stove_link_readonly(void) { return s_ident == BOARD_CLIMA600 || stove_ident() == BOARD_CLIMA600; }
+const char *stove_link_info(int i) { return s_info[i]; }
+
+static void info_query(void)
+{
+	static const char q[BOARD_INFOS + 1] = "CEGRT";
+	send_query(q[s_info_i], s_info_i == 1 ? 10001 : 10000, T_IDENT_WAIT);
+}
+
 static void ident_step(void)
 {
+	if (s_info_i) {                                /* version etc.: optional */
+		if (s_got) memcpy(s_info[s_info_i], s_r_val, 12);
+		else if (++s_tries < IDENT_TRIES) { info_query(); return; }
+		s_tries = 0;
+		if (++s_info_i < BOARD_INFOS) { info_query(); return; }
+		s_info_i = 0;
+		s_info_for = s_ident;
+		after_ident();
+		return;
+	}
 	if (s_got) {
 		s_ident = fnv1a(s_r_val, 12);
-		after_ident();
+		if (s_ident == s_info_for) { after_ident(); return; }
+		memset(s_info, 0, sizeof(s_info));
+		memcpy(s_info[0], s_r_val, 12);
+		s_tries = 0; s_info_i = 1;
+		info_query();
 		return;
 	}
 	if (++s_tries < IDENT_TRIES) { send_query('C', 10000, T_IDENT_WAIT); return; }

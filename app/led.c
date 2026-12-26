@@ -99,6 +99,7 @@ static void save(void)
 /* stove reports an error code, or is in safety stop / blocked */
 static int stove_alarm(void)
 {
+	if (stove_link_readonly()) return 0;             /* no stove: other meanings */
 	int e = stove_find(DP_KEY('J', DPID_ERROR)), s = stove_find(DP_KEY('J', DPID_STATE));
 	if (e >= 0 && g_dp[e].valid && g_dp[e].val != 0) return 1;
 	if (s >= 0 && g_dp[s].valid && (g_dp[s].val == 8 || g_dp[s].val == 9)) return 1;

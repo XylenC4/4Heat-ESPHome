@@ -4,6 +4,8 @@
      0x08, letter, 5-digit id, 12-char value, 0x0D   (all ASCII)
    Queries (value all '0'): A = read/write datapoint, I = read-only datapoint,
    C = board identity. The board answers with the next letter (B / J / D).
+   E10001 / G10000 / R10000 / T10000 = version, revision, firmware code and
+   date, asked once per board (answers F, H, S, U).
    Sending B or J frames WRITES to the stove (J30253..1 switches it on): the
    link sends them only on request (stove_link_write), never on its own.
 
@@ -42,13 +44,20 @@ void stove_link_init(void);
 void stove_link_tick(uint32_t ms);
 int  stove_link_autoselect(void);  /* choose the ESPHome set automatically again; 0 = no list */
 int  stove_link_known_board(void); /* the set belongs to the connected board, as far as known */
+uint32_t stove_link_board(void);   /* identity of the connected board, else of the stored set */
+int  stove_link_readonly(void);    /* this board is only read: every write is refused */
+/* identification texts of the board: 0 product code, 1 version, 2 revision,
+   3 firmware code, 4 firmware date; "" = not answered */
+#define BOARD_INFOS 5
+const char *stove_link_info(int i);
 int  stove_parse_val(const char *val12, int32_t *out);   /* 0 = not a number */
 int  stove_decode(uint32_t key, const char *val12, int32_t *out);
 void stove_link_rescan(void);      /* forget nothing yet; rediscover now */
 
 /* Queue a write; it goes out between queries, is retried 3x and the board's
    echo updates the value. Allowed: 'B' + a discovered read/write parameter
-   (0..999999999), or 'J' + STOVE_CMD_* with value 1. Returns 0 or -1 (refused). */
+   (0..999999999), or 'J' + STOVE_CMD_* with value 1. Returns 0 or -1 (refused).
+   A board that is no stove (stove_link_readonly) gets no writes at all. */
 int  stove_link_write(char letter, uint32_t id, uint32_t value);
 
 #ifdef STOVE_SIM

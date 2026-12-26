@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <string.h>
 #include "dpinfo.h"
+#include "stove.h"
+#include "stove_link.h"
 
 #define N(a) (uint8_t)(sizeof(a) / sizeof((a)[0]))
 
@@ -17,12 +19,18 @@ static const dpopt_t st_state[] = {
 static const dpopt_t st_error[] = {
 	{ 0, "No error" }, { 1, "Safety thermostat tripped" }, { 2, "Safety pressure switch" },
 	{ 3, "Flame out (flue gas temperature dropped)" }, { 4, "Water overtemperature" },
-	{ 5, "Flue gas overtemperature" }, { 7, "Encoder: no signal" },
+	{ 5, "Flue gas overtemperature" }, { 6, "Pellet thermostat open (burn-back)" }, { 7, "Encoder: no signal" },
 	{ 8, "Encoder: fan regulation failed" }, { 9, "Water pressure too low" },
 	{ 10, "Water pressure too high" }, { 11, "Clock lost (long power cut)" },
 	{ 12, "Ignition failed" }, { 15, "Power supply failure" },
-	{ 16, "Display connection lost" }, { 18, "Power failure or out of pellets" },
-	{ 39, "Pressure sensor fault" }, { 44, "Door open" } };
+	{ 16, "Display connection lost" }, { 17, "Air flow regulation failed" },
+	{ 18, "Power failure or out of pellets" }, { 23, "Boiler, return or buffer sensor open" },
+	{ 25, "Burner pot cleaning motor fault" }, { 26, "Cleaning motor fault" },
+	{ 27, "Cleaning motor 2 fault" }, { 34, "Depression too low" }, { 35, "Depression too high" },
+	{ 39, "Pressure sensor fault" }, { 41, "Air flow too low at check up" },
+	{ 42, "Air flow too high" }, { 44, "Door open" }, { 47, "Auger encoder: no signal" },
+	{ 48, "Auger encoder: speed not reached" }, { 52, "I/O module fault" },
+	{ 57, "Forced draught test failed at check up" } };
 static const dpopt_t st_phase[] = {
 	{ 0, "Stabilisation" }, { 1, "Power 1" }, { 2, "Power 2" }, { 3, "Power 3" },
 	{ 4, "Power 4" }, { 5, "Power 5" }, { 6, "Restarting ignition" },
@@ -85,9 +93,39 @@ static const dpinfo_t k_info[] = {
 	{ 50138, DPK_SENSOR, DPF_DISABLED|DPF_TEMP|DPF_CENTI, "room_thermostat_temperature", "Room setpoint (active, precise)", "°C", 0, 0,0, 0,0 },
 };
 
-const dpinfo_t *dpinfo_find(uint32_t id)
+/* Clima600 (Tiemme SY250 family), sorted by id: B for 2xxxx, J for 3xxxx.
+   T1-T5, THS403 and THS404 were compared with the controller's display; the
+   others are concluded from their values and order. What T1-T5 measure depends
+   on the system chosen on the controller; the names are those of system 6. */
+#define UNC " (unconfirmed)"
+static const dpinfo_t k_clima600[] = {
+	{ 20039, DPK_SENSOR, DPF_DIAG, "ths403", "THS403 day correction", "K", 0, 0,0, 0,0 },
+	{ 20040, DPK_SENSOR, DPF_DIAG, "ths404", "THS404 night correction", "K", 0, 0,0, 0,0 },
+	{ 20043, DPK_SENSOR, DPF_DIAG|DPF_TEMP, "ths405", "THS405 flow safety limit" UNC, "°C", 0, 0,0, 0,0 },
+	{ 20044, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "hys405", "HYS405 hysteresis" UNC, "K", 0, 0,0, 0,0 },
+	{ 20076, DPK_SENSOR, DPF_DISABLED|DPF_DIAG|DPF_TEMP, "ths201", "THS201 burner request stop" UNC, "°C", 0, 0,0, 0,0 },
+	{ 20077, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "hys201", "HYS201 hysteresis" UNC, "K", 0, 0,0, 0,0 },
+	{ 20078, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "ths300", "THS300 burner request start" UNC, "K", 0, 0,0, 0,0 },
+	{ 20079, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "hys300", "HYS300 hysteresis" UNC, "K", 0, 0,0, 0,0 },
+	{ 30016, DPK_SENSOR, DPF_DIAG, "outputs", "Outputs P1-P6 (bits)" UNC, 0, 0, 0,0, 0,0 },
+	{ 30069, DPK_SENSOR, DPF_TEMP, "t1", "T1 outside", "°C", 0, 0,0, 0,0 },
+	{ 30070, DPK_SENSOR, DPF_TEMP, "t2", "T2 buffer bottom", "°C", 0, 0,0, 0,0 },
+	{ 30071, DPK_SENSOR, DPF_TEMP, "t3", "T3 buffer middle", "°C", 0, 0,0, 0,0 },
+	{ 30072, DPK_SENSOR, DPF_TEMP, "t4", "T4 heating flow", "°C", 0, 0,0, 0,0 },
+	{ 30073, DPK_SENSOR, DPF_TEMP, "t5", "T5 buffer top", "°C", 0, 0,0, 0,0 },
+};
+
+const dpinfo_t *dpinfo_find(uint32_t key)
 {
+	uint32_t id = DP_ID(key);
 	int lo = 0, hi = (int)(sizeof(k_info) / sizeof(k_info[0])) - 1;
+	if (stove_link_board() == BOARD_CLIMA600) {
+		uint32_t i;
+		if (DP_LETTER(key) != (id < 30000u ? 'B' : 'J')) return 0;
+		for (i = 0; i < sizeof(k_clima600) / sizeof(k_clima600[0]); i++)
+			if (k_clima600[i].id == id) return &k_clima600[i];
+		return 0;
+	}
 	while (lo <= hi) {
 		int m = (lo + hi) / 2;
 		if (k_info[m].id == id) return &k_info[m];
