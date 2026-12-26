@@ -13,6 +13,10 @@
      A20000-21999, I20000-21999, I30000-30999, I40000-40999, I50000-50999) and
      log every answer (scanlog.c) and store up to DP_MAX of the answering ids,
      known ones first, with the board identity (stove.c).
+   After every poll round the next WATCH_CHUNK of the other endpoints are read
+   too, for the change log (endpoints.c). A firmware upload deletes the list of
+   endpoints; it is then discovered again once. A discovery stops every
+   SCAN_CHUNK ids for a poll round, so Home Assistant keeps getting values.
    The identity is re-checked every 10 minutes and whenever the stove comes back
    after not answering; if it is unknown (board does not answer C10000), a set of
    which fewer than half answer for 3 rounds also triggers rediscovery. */
@@ -20,7 +24,7 @@
 #define STOVE_LINK_H
 #include <stdint.h>
 
-enum { LINK_WAIT, LINK_IDENT, LINK_SCAN, LINK_POLL };
+enum { LINK_WAIT, LINK_IDENT, LINK_SCAN, LINK_POLL, LINK_WATCH };
 
 extern uint8_t  g_link_state;      /* LINK_* */
 extern uint8_t  g_link_present;    /* stove answered in the last round/scan */
@@ -36,6 +40,9 @@ extern uint16_t g_link_writes_ok, g_link_writes_failed;
 
 void stove_link_init(void);
 void stove_link_tick(uint32_t ms);
+int  stove_link_autoselect(void);  /* choose the ESPHome set automatically again; 0 = no list */
+int  stove_link_known_board(void); /* the set belongs to the connected board, as far as known */
+int  stove_parse_val(const char *val12, int32_t *out);   /* 0 = not a number */
 void stove_link_rescan(void);      /* forget nothing yet; rediscover now */
 
 /* Queue a write; it goes out between queries, is retried 3x and the board's

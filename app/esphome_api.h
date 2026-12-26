@@ -7,6 +7,7 @@
 #include <stdint.h>
 
 /* Start the API server (call once STA has an IP). */
+void esphome_renamed(void);        /* names changed: clients re-read them a little later */
 void esphome_start(void);
 /* Close the API listener and all clients (link lost). */
 void esphome_stop(void);

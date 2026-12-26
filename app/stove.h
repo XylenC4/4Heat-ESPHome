@@ -40,6 +40,14 @@ void     stove_adopt(const uint32_t *keys, uint16_t n, uint32_t ident);
 /* live value of a known datapoint (valid=0: unknown / stove not answering) */
 void     stove_set_value(int idx, uint8_t valid, int32_t val);
 
+/* The user chose the set: discoveries on the same board keep it. */
+int      stove_user_set(void);
+/* text: "+J30070 -B20005 ..." 0 = ok, -1 = syntax or unknown endpoint, -2 = more
+   than DP_MAX, -3 = none left */
+int      stove_select(const char *text, int n);
+void     stove_select_auto(void);      /* back to an automatic set (adopt it next) */
+int      stove_parse_key(const char *s, uint32_t *key);   /* "J30070" */
+
 void     stove_forget(void);           /* clear the remembered set */
 
 #endif

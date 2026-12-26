@@ -7,7 +7,8 @@
 #define BOOT_BASE     0x00000000u
 #define BOOT_SIZE     0x00002000u          /* 8 KiB  */
 #define APP_BASE      0x00002000u
-#define APP_MAX       0x0001E000u          /* ~120 KiB */
+#define APP_MAX       0x0001C000u          /* 112 KiB */
+#define DPNAME_BASE   0x0001E000u          /* 8 KiB: names given to endpoints */
 #define STAGE_BASE    0x00020000u          /* OTA staging ~120 KiB */
 #define STAGE_MAX     0x0001E000u
 #define CONFIG_BASE   0x0003E000u          /* 8 KiB config */

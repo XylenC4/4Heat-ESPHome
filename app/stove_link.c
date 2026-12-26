@@ -5,6 +5,8 @@
 #include "dbg.h"
 #include "dpinfo.h"
 #include "scanlog.h"
+#include "endpoints.h"
+#include "portal.h"
 
 /* ---------------- timing (ms) ---------------- */
 #define T_BOOT        3000u    /* let the board settle after power-up        */
@@ -21,6 +23,14 @@
 #define T_REIDENT   600000u    /* re-check the board identity                */
 #define IDENT_TRIES      3
 #define MISMATCH_ROUNDS  3
+#ifndef STOVE_SIM
+#define WATCH_CHUNK     64     /* endpoints read after each poll round        */
+#define SCAN_CHUNK     256     /* ids between two poll rounds in a discovery  */
+#else
+#define WATCH_CHUNK      4
+#define SCAN_CHUNK      16
+#endif
+#define AUTO_SCANS       3     /* tries to get a missing list back            */
 
 /* ---------------- discovery ranges ---------------- */
 typedef struct { char q; uint16_t from, to; } range_t;   /* query letter, ids inclusive; keep in ascending key order (B < J, then id) */
@@ -75,6 +85,11 @@ static uint32_t s_def_id, s_def_wait;
 static uint8_t  s_rng;
 static uint16_t s_id;
 static uint32_t s_keys[DP_MAX];
+static uint8_t  s_brk;               /* poll round within a discovery */
+static uint8_t  s_auto_scans;
+/* watching */
+static uint16_t s_watch_i;
+static uint8_t  s_watch_n;
 /* polling */
 static uint16_t s_poll_i, s_answered, s_mismatch;
 static uint8_t  s_was_absent;
@@ -95,7 +110,7 @@ static uint32_t fnv1a(const char *p, int n)
 
 /* 12-char value -> number. Some boards prefix diagnostics with "SYEVO".
    Returns 0 if the field is not numeric. */
-static int parse_val(const char *v, int32_t *out)
+int stove_parse_val(const char *v, int32_t *out)
 {
 	int i = 0, n = 12;
 	uint32_t x = 0;
@@ -138,7 +153,7 @@ static void on_frame(const uint8_t *f)
 	{
 		int d = stove_find(DP_KEY(f[0], id));
 		int32_t v;
-		if (d >= 0 && parse_val((const char *)f + 6, &v)) stove_set_value(d, 1, v);
+		if (d >= 0 && stove_parse_val((const char *)f + 6, &v)) stove_set_value(d, 1, v);
 	}
 }
 
@@ -375,7 +390,7 @@ static void write_done(void)
 	if (w.l == 'B') {                              /* show the confirmed (or old) value */
 		int d = stove_find(DP_KEY('B', w.id));
 		int32_t v;
-		if (s_got && d >= 0 && parse_val(s_r_val, &v)) stove_set_value(d, 1, v);
+		if (s_got && d >= 0 && stove_parse_val(s_r_val, &v)) stove_set_value(d, 1, v);
 		else if (d >= 0) g_dp[d].dirty = 1;        /* HA control snaps back */
 	}
 	if (s_got) { g_link_writes_ok++; mb_log("stove: write confirmed"); }
@@ -421,8 +436,9 @@ static void go_scan(void)
 	for (i = 0; i < NRANGES; i++) g_disc_total += (uint16_t)(k_ranges[i].to - k_ranges[i].from + 1);
 	g_disc_done = 0; g_disc_hits = 0; g_disc_truncated = 0;
 	s_rng = 0; s_id = k_ranges[0].from;
-	s_force_scan = 0;
+	s_force_scan = 0; s_brk = 0;
 	scanlog_begin();
+	ep_list_gone();
 	mb_log("stove: discovering datapoints");
 	send_query(k_ranges[0].q, s_id, T_SCAN_WAIT);
 }
@@ -468,8 +484,42 @@ static uint16_t pick_keys(void)
 	return k;
 }
 
+int stove_link_autoselect(void)
+{
+	if (!scanlog_count() || g_link_state == LINK_SCAN) return 0;
+	stove_select_auto();
+	stove_adopt(s_keys, pick_keys(), stove_ident());
+	return 1;
+}
+
+int stove_link_known_board(void) { return s_ident == 0 || s_ident == stove_ident(); }
+
+/* the value just received belongs to whatever was asked for: the set may have
+   been edited meanwhile */
+static void take_answer(void)
+{
+	uint32_t key = DP_KEY(s_q_letter + 1, s_q_id);
+	int32_t v;
+	if (!s_got || !stove_parse_val(s_r_val, &v)) return;
+	stove_set_value(stove_find(key), 1, v);
+	ep_seen(key, v);
+}
+
+static void poll_query(void)
+{
+	send_query((char)(DP_LETTER(g_dp[s_poll_i].key) - 1), DP_ID(g_dp[s_poll_i].key), T_POLL_WAIT);
+}
+
 static void scan_step(void)
 {
+	if (s_brk) {
+		take_answer();
+		if (++s_poll_i < g_dp_count) { poll_query(); return; }
+		s_brk = 0;
+		send_query(k_ranges[s_rng].q, s_id, T_SCAN_WAIT);
+		return;
+	}
+	take_answer();
 	if (s_got) {
 		scanlog_add(DP_KEY(s_q_letter + 1, s_q_id), s_r_val);   /* ascending: ranges are sorted */
 		g_disc_hits++;
@@ -477,7 +527,6 @@ static void scan_step(void)
 	g_disc_done++;
 	if (++s_id > k_ranges[s_rng].to) {
 		if (++s_rng >= NRANGES) {
-			uint16_t i;
 			g_link_present = g_disc_hits > 0;
 			if (!g_disc_hits) {                    /* nobody answered: keep what we have */
 				mb_log("stove: no answer, keeping stored set");
@@ -489,15 +538,31 @@ static void scan_step(void)
 				go_poll();
 				return;
 			}
+			ep_list_ready();
+			s_watch_i = 0;
 			stove_adopt(s_keys, pick_keys(), s_ident);
-			for (i = 0; i < g_dp_count; i++) stove_set_value(i, 0, 0);
 			s_was_absent = 0;
 			go_poll();
 			return;
 		}
 		s_id = k_ranges[s_rng].from;
 	}
+	if (g_disc_done % SCAN_CHUNK == 0 && g_disc_hits && g_dp_count && stove_link_known_board()) {
+		s_brk = 1; s_poll_i = 0;
+		poll_query();
+		return;
+	}
 	send_query(k_ranges[s_rng].q, s_id, T_SCAN_WAIT);
+}
+
+static void watch_next(void)
+{
+	uint32_t key;
+	if (s_watch_n >= WATCH_CHUNK) { go_wait(T_ROUND_GAP); return; }
+	key = ep_next(&s_watch_i);
+	if (!key) { s_watch_i = 0; go_wait(T_ROUND_GAP); return; }    /* all read: start again next time */
+	s_watch_n++;
+	send_query((char)(DP_LETTER(key) - 1), DP_ID(key), T_SCAN_WAIT);
 }
 
 static void poll_round_end(void)
@@ -533,20 +598,24 @@ static void poll_round_end(void)
 		}
 	} else s_mismatch = 0;
 	if ((int32_t)(s_now - s_reident_at) >= 0) { go_ident(); return; }
-	go_wait(T_ROUND_GAP);
+	if (!scanlog_count() && s_auto_scans < AUTO_SCANS && !portal_ota_busy()) {
+		s_auto_scans++;
+		go_scan();                                 /* list lost by an upload */
+		return;
+	}
+	g_link_state = LINK_WATCH;
+	s_watch_n = 0;
+	watch_next();
 }
 
 static void poll_step(void)
 {
 	if (s_got) {
-		int32_t v;
 		s_answered++;
-		if (s_poll_i < g_dp_count) {
-			if (parse_val(s_r_val, &v)) stove_set_value(s_poll_i, 1, v);
-		}
+		take_answer();
 	}
 	if (++s_poll_i >= g_dp_count) { poll_round_end(); return; }
-	send_query((char)(DP_LETTER(g_dp[s_poll_i].key) - 1), DP_ID(g_dp[s_poll_i].key), T_POLL_WAIT);
+	poll_query();
 }
 
 static void ident_step(void)
@@ -599,5 +668,6 @@ void stove_link_tick(uint32_t ms)
 	case LINK_IDENT: ident_step(); break;
 	case LINK_SCAN:  scan_step();  break;
 	case LINK_POLL:  poll_step();  break;
+	case LINK_WATCH: take_answer(); watch_next(); break;
 	}
 }

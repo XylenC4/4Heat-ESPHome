@@ -17,6 +17,8 @@
 #include "scanlog.h"
 #include "wifi_join.h"
 #include "wifilog.h"
+#include "endpoints.h"
+#include "dpname.h"
 #include "led.h"
 #include "linkcheck.h"
 #include "wdt.h"
@@ -242,6 +244,8 @@ int main(void)
 	wdt_init();               /* ~8 s watchdog: auto-reset if we ever hang */
 	nvm_init();
 	scanlog_init();           /* list of the last discovery */
+	ep_init();                /* their repeats and change log */
+	dpname_init();
 	stove_init();             /* remembered stove datapoints -> entities at boot */
 	led_init();               /* board LEDs off */
 	stove_link_init();        /* serial link to the stove board (SERCOM4) */

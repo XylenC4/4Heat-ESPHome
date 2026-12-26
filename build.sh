@@ -33,6 +33,8 @@ SRCS="
  app/dpinfo.c
  app/ota.c
  app/scanlog.c
+ app/endpoints.c
+ app/dpname.c
  app/otapw.c
  app/linkcheck.c
  app/wifi_join.c

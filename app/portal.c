@@ -16,6 +16,8 @@
 #include "scanlog.h"
 #include "wifi_join.h"
 #include "wifilog.h"
+#include "endpoints.h"
+#include "dpname.h"
 #include "dpinfo.h"
 
 extern void reboot(void);
@@ -30,6 +32,7 @@ extern int  ota_finalize(void);
 extern const char *ota_http_page(void);
 
 #define NCLI 3
+enum { LIST_DP, LIST_WLOG, LIST_CHANGES };
 typedef struct {
 	SOCKET  s;
 	uint16_t session;          /* driver session id at accept (ids get reused) */
@@ -41,8 +44,9 @@ typedef struct {
 	const char *deny;          /* mode 2: the response */
 	uint16_t blen;
 	int      txtotal, txsent;  /* chunked response send */
-	int32_t  list;             /* /datapoints.txt, /wifilog.txt: next entry to send, -1 = none */
-	uint8_t  wlog;             /* list is the Wi-Fi log */
+	const char *txp;           /* what is being sent: buf or a constant page */
+	int32_t  list;             /* streamed text: next entry to send, -1 = none */
+	uint8_t  lkind;            /* which: LIST_* */
 	uint32_t ota_total;
 	uint32_t ota_written;
 	uint32_t last;             /* ms of the last socket event (stale-slot reaper) */
@@ -71,7 +75,7 @@ static uint32_t gNow;           /* ms, updated by portal_tick() */
 
 /* ---------- small helpers ---------- */
 static cli_t *cli_find(SOCKET s){ int i; for(i=0;i<NCLI;i++) if(gCli[i].used&&gCli[i].s==s) return &gCli[i]; return 0; }
-static cli_t *cli_alloc(SOCKET s){ int i; for(i=0;i<NCLI;i++) if(!gCli[i].used){ gCli[i].used=1;gCli[i].list=-1;gCli[i].wlog=0;gCli[i].s=s;gCli[i].session=sock_session(s);gCli[i].blen=0;gCli[i].sending=0;gCli[i].reboot_after=0;gCli[i].rescan_after=0;gCli[i].mode=0;gCli[i].txtotal=0;gCli[i].txsent=0;gCli[i].ota_total=0;gCli[i].ota_written=0;gCli[i].last=gNow; return &gCli[i];} return 0; }
+static cli_t *cli_alloc(SOCKET s){ int i; for(i=0;i<NCLI;i++) if(!gCli[i].used){ gCli[i].used=1;gCli[i].list=-1;gCli[i].lkind=LIST_DP;gCli[i].s=s;gCli[i].session=sock_session(s);gCli[i].blen=0;gCli[i].sending=0;gCli[i].reboot_after=0;gCli[i].rescan_after=0;gCli[i].mode=0;gCli[i].txtotal=0;gCli[i].txsent=0;gCli[i].ota_total=0;gCli[i].ota_written=0;gCli[i].last=gNow; return &gCli[i];} return 0; }
 
 void portal_forget_sock(int8_t sock){ int i; for(i=0;i<NCLI;i++) if(gCli[i].used&&gCli[i].s==sock) gCli[i].used=0; }
 
@@ -86,11 +90,12 @@ void portal_tick(uint32_t ms){
 }
 
 /* start/continue sending c->buf[0..txtotal) in TX_CHUNK pieces */
-static void tx_start(cli_t *c, int n){
+static void tx_start_p(cli_t *c, const char *p, int n){
 	int chunk = n>TX_CHUNK ? TX_CHUNK : n;
-	c->sending=1; c->txtotal=n; c->txsent=chunk;
-	send(c->s, c->buf, (uint16)chunk, 0);
+	c->sending=1; c->txtotal=n; c->txsent=chunk; c->txp=p;
+	send(c->s, (void *)p, (uint16)chunk, 0);
 }
+static void tx_start(cli_t *c, int n){ tx_start_p(c, c->buf, n); }
 static void cli_free(cli_t *c){ c->used=0; }
 
 /* Value of a request header in b[0..n) (trimmed); returns its length, 0 if absent. */
@@ -195,18 +200,20 @@ static int form_field(const char *body, int blen, const char *key, char *out, in
 }
 
 /* ---------- HTTP responses ---------- */
-static const char HDR_HTML[] =
-	"HTTP/1.0 200 OK\r\nContent-Type:text/html\r\nConnection:close\r\n\r\n";
+#define HDR_HTML_S \
+	"HTTP/1.0 200 OK\r\nContent-Type:text/html\r\nConnection:close\r\n\r\n"
+static const char HDR_HTML[] = HDR_HTML_S;
 
 /* shared <head> + CSS (compact) */
-static const char HEAD[] =
-	"<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"
-	"<title>4Heat</title><style>"
-	"body{font-family:system-ui,Segoe UI,Roboto,sans-serif;max-width:430px;margin:22px auto;padding:0 16px;color:#222}"
-	"h2{color:#c0392b;margin:.2em 0}label{font-size:13px;color:#666}"
-	"select,input,button{width:100%;padding:9px;margin:5px 0;box-sizing:border-box;font-size:16px;border:1px solid #ccc;border-radius:7px}"
-	"button{background:#c0392b;color:#fff;border:0;font-weight:600}a{color:#c0392b}"
-	"</style>";
+#define HEAD_S \
+	"<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>" \
+	"<title>4Heat</title><style>" \
+	"body{font-family:system-ui,Segoe UI,Roboto,sans-serif;max-width:430px;margin:22px auto;padding:0 16px;color:#222}" \
+	"h2{color:#c0392b;margin:.2em 0}label{font-size:13px;color:#666}" \
+	"select,input,button{width:100%;padding:9px;margin:5px 0;box-sizing:border-box;font-size:16px;border:1px solid #ccc;border-radius:7px}" \
+	"button{background:#c0392b;color:#fff;border:0;font-weight:600}a{color:#c0392b}" \
+	"</style>"
+static const char HEAD[] = HEAD_S;
 
 /* append helpers (bounded) */
 static int sapp(char *b, int n, int max, const char *s){
@@ -362,10 +369,10 @@ static int page_status(char *b, int max)
 /* plain-text link diagnostics: state line, then "Lnnnnn=value" per datapoint */
 static int page_stove_txt(char *b, int max)
 {
-	static const char *const st[] = { "wait", "ident", "scan", "poll" };
+	static const char *const st[] = { "wait", "ident", "scan", "poll", "watch" };
 	int n=0, i;
 	n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nConnection:close\r\n\r\nstate=");
-	n=sapp(b,n,max,st[g_link_state & 3]);
+	n=sapp(b,n,max,st[g_link_state <= LINK_WATCH ? g_link_state : 0]);
 	n=sapp(b,n,max," present="); n=iapp(b,n,max,g_link_present);
 	n=sapp(b,n,max," dps=");     n=iapp(b,n,max,(int)g_dp_count);
 	n=sapp(b,n,max," ident=");   n=iapp(b,n,max,(int)(stove_ident() & 0x7FFFFFFFu));
@@ -392,38 +399,42 @@ static int page_stove_txt(char *b, int max)
 	return n;
 }
 
-/* One line per answer of the last discovery: "id;raw;name;readable value".
+/* One line per answer of the last discovery: "id;raw;name;readable value;flags",
+   flags: e = offered to ESPHome, n = named by the user, =J30070 = repeats that one.
    Sent in pieces of one buffer each (c->list = next entry). */
 static int list_fill(cli_t *c)
 {
 	char *b = c->buf;
 	int max = sizeof(c->buf), n = 0;
 	uint32_t cnt = scanlog_count();
-	if (c->wlog) return wifilog_fill(b, max, &c->list);
+	if (c->lkind == LIST_WLOG) return wifilog_fill(b, max, &c->list);
+	if (c->lkind == LIST_CHANGES) return ep_changes_fill(b, max, &c->list);
 	if (c->list == 0) {
 		n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nConnection:close\r\n\r\n#");
 		n=iapp(b,n,max,g_link_state==LINK_SCAN); b[n++]=';';
 		n=iapp(b,n,max,g_disc_done); b[n++]=';';
-		n=iapp(b,n,max,g_disc_total); b[n++]='\n';
+		n=iapp(b,n,max,g_disc_total); b[n++]=';';
+		n=iapp(b,n,max,stove_user_set()); b[n++]=';';
+		n=iapp(b,n,max,DP_MAX); b[n++]='\n';
 	}
 	for (; (uint32_t)c->list < cnt && n < max-160; c->list++) {
 		const scanent_t *e = scanlog_get((uint32_t)c->list);
 		const dpinfo_t *d = dpinfo_find(DP_ID(e->key));
 		const char *txt = 0;
 		uint32_t v = 0;
-		int k, num = 1, dp = stove_find(e->key);
+		const char *own = dpname_get(e->key);
+		uint32_t canon = ep_canon(e->key);
+		int k, num, dp = stove_find(e->key);
 		b[n++] = DP_LETTER(e->key);
 		n=iapp(b,n,max,(int)DP_ID(e->key)); b[n++]=';';
-		for (k=0;k<12;k++) {
-			if (e->val[k]<'0' || e->val[k]>'9' || v > 99999999u) { num = 0; break; }
-			v = v*10u + (uint32_t)(e->val[k]-'0');
-		}
-		if (dp>=0 && g_dp[dp].valid) { v = (uint32_t)g_dp[dp].val; num = 1; }   /* polled: live value */
+		num = ep_value(e, &v);
 		if (num) n=iapp(b,n,max,(int)v);
 		else for (k=0;k<12;k++) { char ch=e->val[k]; b[n++] = (ch>' ' && ch<0x7F && ch!=';') ? ch : '?'; }
 		b[n++]=';';
+		if (own) n=sapp(b,n,max,own);
+		else if (d) n=sapp(b,n,max,d->name);
+		b[n++]=';';
 		if (d) {
-			n=sapp(b,n,max,d->name); b[n++]=';';
 			if (num && d->opts) txt = dpinfo_text(d, v);
 			if (txt) n=sapp(b,n,max,txt);
 			else if (num) {
@@ -431,32 +442,83 @@ static int list_fill(cli_t *c)
 				else n=iapp(b,n,max,(int)v);
 				if (d->unit) { b[n++]=' '; n=sapp(b,n,max,d->unit); }
 			}
-		} else b[n++]=';';
+		}
+		b[n++]=';';
+		if (dp >= 0) b[n++]='e';
+		if (own) b[n++]='n';
+		if (canon != e->key) { b[n++]='='; b[n++]=DP_LETTER(canon); n=iapp(b,n,max,(int)DP_ID(canon)); }
 		b[n++]='\n';
 	}
 	if ((uint32_t)c->list >= cnt) c->list = -1;      /* that was the last piece */
 	return n;
 }
 
-static int page_datapoints(char *b, int max)
+/* Sent straight from flash (tx_start_p): too big for the buffer. */
+static const char PAGE_DATAPOINTS[] = HDR_HTML_S HEAD_S
+"<style>body{max-width:900px}table{width:100%;border-collapse:collapse}td,th{padding:3px 6px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}"
+"td input{width:auto;margin:3px}.f{display:flex;gap:6px}.f button{background:#999}.f .on{background:#c0392b}.n{cursor:pointer;color:#c0392b}small{color:#777}</style>"
+"<h2>Datapoints</h2><p id=i>Loading&hellip;</p>"
+"<div class=f><button id=all>All</button><button id=chg>Changed</button><button id=esp>ESPHome</button></div>"
+"<input id=q placeholder='Search ID, name or value' oninput=draw()>"
+"<input type=password id=w placeholder='Upload password (to save names or the selection)'>"
+"<div class=f><button id=sv class=on onclick=save()>Save ESPHome selection</button><button onclick=auto()>Automatic selection</button></div><p id=s></p>"
+"<table><thead><tr><th>ESP<th>ID<th>Name<th>Value<th>Changes<th>Last values (times seen, since)</thead><tbody id=t></tbody></table><p><a href='/'>&larr; Back</a></p>"
+"<script>var $=x=>document.getElementById(x),R=[],M={},P={},S=[],F='all',MS=x=>$('s').textContent=x;"
+"function post(u,b){return fetch(u,{method:'POST',headers:{'X-OTA-Password':$('w').value},body:b}).then(r=>r.text().then(t=>{MS(t);return r.ok}))}"
+"function ago(s){return s=='-'?'before':s<60?s+' s ago':s<3600?(s/60|0)+' min ago':(s/3600).toFixed(1)+' h ago'}"
+"var esp=r=>r[4][0]=='e',want=r=>r[0]in P?P[r[0]]:esp(r);"
+"function info(n){var c=R.filter(want).length;$('i').textContent=(S[0]=='1'?'Discovery running: '+S[1]+' of '+S[2]+' IDs. ':'')+n+' of '+R.length+' shown. '+Object.keys(M).length+' changed. ESPHome: '+c+' of max. '+S[4]+(S[3]=='1'?' (your selection)':' (automatic)');"
+"$('sv').textContent='Save ESPHome selection'+(Object.keys(P).length?' ('+Object.keys(P).length+' edited)':'')}"
+"function draw(){var q=$('q').value.toLowerCase(),f=document.createDocumentFragment(),n=0;['all','chg','esp'].forEach(x=>$(x).className=x==F?'on':'');"
+"R.forEach(r=>{var c=M[r[0]];if(F=='chg'&&!c||F=='esp'&&!esp(r)&&!want(r)||q&&!r.join(' ').toLowerCase().includes(q))return;n++;"
+"var o=document.createElement('tr'),k=document.createElement('input'),e,a=x=>{e=o.insertCell();e.textContent=x;return e};"
+"k.type='checkbox';k.checked=want(r);k.onchange=()=>{if(k.checked==esp(r))delete P[r[0]];else P[r[0]]=k.checked;info(n)};a('').append(k);"
+"a(r[0]);var m=r[4].split('=')[1];if(m){var z=document.createElement('small');z.textContent=' = '+m;e.append(z)}"
+"a(r[2]||'(name)').className='n';e.onclick=()=>name(r);a(r[3]||r[1]);a(c?c[0]:'');"
+"a(c?c.slice(1).map(v=>{v=v.split(',');return v[0]+' ('+v[1]+'x, '+ago(v[2])+')'}).join(', '):'');f.append(o)});"
+"$('t').replaceChildren(f);info(n)}"
+"function name(r){var x=prompt('Name for '+r[0]+' (empty = default)',r[2]);if(x!==null)post('/dp-name',r[0]+' '+x).then(k=>{if(k)load()})}"
+"function save(){var k=Object.keys(P).sort((a,b)=>P[a]-P[b]);if(!k.length)return MS('Nothing edited');"   /* removals first */
+"if(k.length>150)return MS('Please save at most 150 edits at once');"
+"post('/dp-select',k.map(x=>(P[x]?'+':'-')+x).join('')).then(o=>{if(o){P={};load()}})}"
+"function auto(){if(confirm('Let the module choose the endpoints for ESPHome?'))post('/dp-select','auto').then(o=>{if(o){P={};load()}})}"
+"var get=u=>fetch(u).then(r=>r.text()).then(x=>x.trim().split('\\n'));"
+"function chg(l){M={};l.slice(1).forEach(y=>{y=y.split(';');M[y[0]]=y.slice(1)});"
+"R.forEach(r=>{var c=M[r[0]],v=c&&c[1].split(',')[0];if(c&&v!=r[1]){r[3]=r[3].startsWith(r[1])?v+r[3].slice(r[1].length):'';r[1]=v}})}"
+"function load(){return get('/datapoints.txt').then(l=>{S=l.shift().slice(1).split(';');R=l.map(y=>y.split(';'));return get('/changes.txt')}).then(l=>{chg(l);draw()}).catch(e=>$('i').textContent='Failed: '+e.message)}"
+"['all','chg','esp'].forEach(x=>$(x).onclick=()=>{F=x;draw()});load();"
+"setInterval(()=>{if(!document.hidden&&R.length)get('/changes.txt').then(l=>{chg(l);if(F!='all')draw()}).catch(()=>0)},3e4)</script>";
+
+/* POST /dp-name "J30070 name" and POST /dp-select "+J30070-B20005..." or "auto" */
+static int dp_edit(cli_t *c, int he, int name)
 {
-	int n=0;
-	n=sapp(b,n,max,HDR_HTML);
-	n=sapp(b,n,max,HEAD);
-	n=sapp(b,n,max,"<style>table{width:100%;border-collapse:collapse}td,th{padding:3px 6px;border-bottom:1px solid #ddd;text-align:left}</style>"
-	               "<h2>Datapoints</h2><p id=i>Loading&hellip;</p>"
-	               "<input id=q placeholder='Search ID, name or value' oninput=d()>"
-	               "<label><input type=checkbox id=k style='width:auto' onchange=d()> only known names</label>"
-	               "<table><thead><tr><th>ID<th>Name<th>Value<th>Raw</thead><tbody id=t></tbody></table><p><a href='/'>&larr; Back</a></p>"
-	               "<script>var $=x=>document.getElementById(x),R=[],h='';"
-	               "function d(){var q=$('q').value.toLowerCase(),t=$('t'),n=0;t.textContent='';"
-	               "R.forEach(r=>{if($('k').checked&&!r[2]||q&&!r.join(' ').toLowerCase().includes(q))return;n++;"
-	               "var o=t.insertRow();[r[0],r[2],r[3]||r[1],r[1]].forEach(x=>o.insertCell().textContent=x)});"
-	               "$('i').textContent=h+n+' of '+R.length+' shown'}"
-	               "fetch('/datapoints.txt').then(r=>r.text()).then(x=>{var l=x.trim().split('\\n'),s=l.shift().slice(1).split(';');"
-	               "h=s[0]=='1'?'Discovery running: '+s[1]+' of '+s[2]+' IDs. ':'';R=l.map(y=>y.split(';'));d()})"
-	               ".catch(e=>$('i').textContent='Failed: '+e.message)</script>");
-	return n;
+	const char *pw, *b = c->buf + he, *r;
+	int n = c->blen - he, k, cl = hdr_int(c->buf, he, "Content-Length");
+	uint32_t key;
+	int pn = hdr_str(c->buf, he, "X-OTA-Password", &pw);
+	if (!otapw_is_set()) r = RESP("403 Forbidden", "Refused: set an upload password on /update first");
+	else if (!otapw_check(pw, pn)) r = RESP("401 Unauthorized", "Refused: wrong or missing upload password");
+	else if (portal_ota_busy()) r = RESP("409 Conflict", "Refused: an upload is running");
+	else if (cl < 0 || n < cl) r = RESP("413 Content Too Large", "Too much at once");
+	else if (name) {
+		if (cl < 7 || b[6] != ' ' || !stove_parse_key(b, &key)) r = 0;
+		else {
+			k = dpname_set(key, b + 7, cl - 7);
+			if (!k) esphome_renamed();
+			r = !k ? RESP("200 OK", "Name saved") : k == -2 ? RESP("409 Conflict", "All 128 places for names are used") :
+			    RESP("400 Bad Request", "Not saved: at most 32 characters (umlauts count twice), no ;");
+		}
+		if (!r) r = RESP("400 Bad Request", "Bad request");
+	} else if (cl == 4 && !strncmp(b, "auto", 4))
+		r = stove_link_autoselect() ? RESP("200 OK", "Chosen automatically") : RESP("409 Conflict", "Not now: wait for the discovery");
+	else {
+		k = stove_select(b, cl);
+		r = !k ? RESP("200 OK", "Selection saved. Home Assistant reconnects.") :
+		    k == -2 ? RESP("409 Conflict", "Not saved: more than 128 endpoints") :
+		    k == -3 ? RESP("409 Conflict", "Not saved: keep at least one endpoint") :
+		              RESP("400 Bad Request", "Not saved: unknown endpoint, or a discovery is running");
+	}
+	return sapp(c->buf, 0, sizeof(c->buf), r);
 }
 
 static int page_update(char *b, int max)
@@ -610,14 +672,22 @@ static void handle_request(cli_t *c)
 	} else if (!strncmp(c->buf, "GET /datapoints.txt", 19)) {
 		c->list = 0;
 		n = list_fill(c);
+	} else if (!strncmp(c->buf, "GET /changes.txt", 16)) {
+		c->list = 0; c->lkind = LIST_CHANGES;
+		n = list_fill(c);
 	} else if (!strncmp(c->buf, "GET /datapoints", 15)) {
-		n = page_datapoints(c->buf, sizeof(c->buf));
+		tx_start_p(c, PAGE_DATAPOINTS, sizeof(PAGE_DATAPOINTS) - 1);
+		return;
+	} else if (!gAp && !strncmp(c->buf, "POST /dp-name ", 14)) {
+		n = dp_edit(c, he, 1);
+	} else if (!gAp && !strncmp(c->buf, "POST /dp-select ", 16)) {
+		n = dp_edit(c, he, 0);
 	} else if (!gAp && !strncmp(c->buf, "POST /wifi-ap ", 14)) {
 		n = set_ap(c, he);
 	} else if (!strncmp(c->buf, "GET /networks.txt", 17)) {
 		n = page_networks(c->buf, sizeof(c->buf));
 	} else if (!strncmp(c->buf, "GET /wifilog.txt", 16)) {
-		c->list = 0; c->wlog = 1;
+		c->list = 0; c->lkind = LIST_WLOG;
 		n = list_fill(c);
 	} else if (!strncmp(c->buf, "GET /wifilog.js", 15)) {
 		n = page_wifilog_js(c->buf, sizeof(c->buf));
@@ -772,7 +842,7 @@ void portal_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg)
 			if (c->txsent < c->txtotal) {          /* more page chunks to send */
 				int rem = c->txtotal - c->txsent;
 				int chunk = rem > TX_CHUNK ? TX_CHUNK : rem;
-				send(c->s, c->buf + c->txsent, (uint16)chunk, 0);
+				send(c->s, (void *)(c->txp + c->txsent), (uint16)chunk, 0);
 				c->txsent += chunk;
 				break;
 			}

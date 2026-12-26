@@ -27,6 +27,7 @@
 #include "stove_link.h"
 #include "led.h"
 #include "dpinfo.h"
+#include "dpname.h"
 
 /* ---- message type IDs ---- */
 #define MT_HELLO_REQ      1
@@ -62,7 +63,7 @@
 #define API_VER_MINOR 10
 
 /* firmware version, shown on Home Assistant's device page (DeviceInfo) */
-#define FW_VERSION     "1.6.2"
+#define FW_VERSION     "1.7.0"
 
 #define KEY_BTN_ON     9u      /* datapoint keys have a letter in bits 24..31 */
 #define KEY_BTN_OFF    10u
@@ -239,12 +240,14 @@ static const char *dev_class(const dpinfo_t *i){
 static void list_dp(apicli_t *c, pbuf *p, int j){
 	const dpinfo_t *i = dp_info(j);
 	uint32_t key = g_dp[j].key;
-	int k = prim_kind(j), off = i ? (i->flags & DPF_DISABLED) != 0 : 1;   /* unknown IDs: disabled */
+	const char *own = dpname_get(key);
+	/* unknown IDs are disabled, unless the user named or chose them */
+	int k = prim_kind(j), off = own || stove_user_set() ? 0 : i ? (i->flags & DPF_DISABLED) != 0 : 1;
 	char oid[12], name[12];
 	dp_label(oid, key, 1); dp_label(name, key, 0);
 	pb_string(p, 1, i ? i->oid : oid);
 	pb_fixed32(p, 2, (k == DPK_SELECT || k == DPK_NUMBER) ? key | KEY_NUMBER_BIT : key);
-	pb_string(p, 3, i ? i->name : name);
+	pb_string(p, 3, own ? own : i ? i->name : name);
 	if (i) pb_opt_string(p, 5, i->icon);
 	if (k == DPK_SENSOR) {
 		if (i) pb_opt_string(p, 6, i->unit);
@@ -319,12 +322,15 @@ static void send_list_idx(apicli_t *c, int idx){
 		pb_float(&p, 21, (dp_info(clim_room()) && (dp_info(clim_room())->flags & DPF_CENTI)) ? 0.1f : 1.0f);
 		enq(c, MT_LIST_CLIMATE, gScratch, p.len);
 	} else if (idx >= IDX_DP0 + (int)g_dp_count) {    /* raw parameter control (number) */
-		char oid[16], name[16];
+		char oid[16], name[DPNAME_LEN + 8];
+		const char *own;
 		int j = nth_raw(idx - IDX_DP0 - (int)g_dp_count);
 		uint32_t key;
 		if (j < 0) return;
 		key = g_dp[j].key;
 		dp_label(oid, key, 1); dp_label(name, key, 0);
+		own = dpname_get(key);
+		if (own) strcpy(name, own);
 		strcat(oid, "_set"); strcat(name, " set");
 		pb_string(&p, 1, oid);
 		pb_fixed32(&p, 2, key | KEY_NUMBER_BIT);
@@ -549,11 +555,15 @@ static void parse_frames(apicli_t *c){
 }
 
 /* ---- public ---- */
+static uint8_t  gRenamed;
+static uint32_t gRenamedAt;
+void esphome_renamed(void){ gRenamed = 1; gRenamedAt = gNow; }
+
 /* Home Assistant clients connected and subscribed (link LED) */
 int esphome_clients(void){ int i, n = 0; for (i=0;i<NAPI;i++) if (gCli[i].used && gCli[i].subscribed) n++; return n; }
 
-/* datapoints known (discovered or remembered) and no discovery running */
-int esphome_ready(void){ return g_dp_count > 0 && g_link_state != LINK_SCAN; }
+/* datapoints known (discovered or remembered), and not of another board */
+int esphome_ready(void){ return g_dp_count > 0 && (g_link_state != LINK_SCAN || stove_link_known_board()); }
 
 void esphome_start(void){
 	struct sockaddr_in a;
@@ -658,6 +668,7 @@ void esphome_tick(uint32_t ms){
 		mb_log("esphome: entity set changed, clients dropped");
 		return;
 	}
+	if (gRenamed && ms - gRenamedAt >= 5000u) { gRenamed = 0; g_dp_set_changed = 1; return; }   /* several names in a row: one reconnect */
 	if (ms - gLast < 2000) return;      /* every 2 s */
 	gLast = ms;
 	if (ms - gLastFull >= 60000) {      /* periodic full refresh (self-healing) */

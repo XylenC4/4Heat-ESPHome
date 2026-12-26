@@ -25,6 +25,7 @@ enum {
 };
 enum { WLR_GATEWAY = 1, WLR_REFUSED, WLR_NO_IP, WLR_NO_CONN, WLR_USER };
 
+uint32_t wifilog_now(void);              /* log clock: seconds, goes on over restarts */
 void wifilog_init(uint8_t rcause);
 void wifilog_tick(uint32_t ms, int connected);
 void wifilog_ev(uint8_t type, const uint8_t *mac, int8_t rssi, uint8_t v);

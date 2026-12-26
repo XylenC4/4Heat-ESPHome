@@ -65,3 +65,15 @@ void scanlog_abort(void) { s_active = 0; s_flushed = 0; }
 
 uint32_t scanlog_count(void) { return s_flushed; }
 const scanent_t *scanlog_get(uint32_t i) { return &ENTRIES[i]; }
+
+int32_t scanlog_find(uint32_t key)
+{
+	int32_t lo = 0, hi = (int32_t)s_flushed - 1;
+	if (s_active) return -1;                  /* discovery running */
+	while (lo <= hi) {
+		int32_t m = (lo + hi) / 2;
+		if (ENTRIES[m].key == key) return m;
+		if (ENTRIES[m].key < key) lo = m + 1; else hi = m - 1;
+	}
+	return -1;
+}

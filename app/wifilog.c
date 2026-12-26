@@ -25,6 +25,8 @@ static struct {
 static uint32_t s_ms, s_rssi_at, s_boot;
 static smp_t   *s_cur;             /* sample being filled */
 
+uint32_t wifilog_now(void) { return L.s; }
+
 static void sample_new(void)
 {
 	s_cur = &L.sm[L.sm_i];

@@ -15,5 +15,6 @@ int      scanlog_end(void);               /* 1 = complete list stored */
 void     scanlog_abort(void);             /* the staging area is needed for an upload */
 uint32_t scanlog_count(void);             /* entries readable now */
 const scanent_t *scanlog_get(uint32_t i);
+int32_t  scanlog_find(uint32_t key);      /* index, or -1 */
 
 #endif

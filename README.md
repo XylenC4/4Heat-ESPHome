@@ -75,6 +75,19 @@ local, cloud-free setup experience, over-the-air updates, and a native
   board (new identity, or most stored IDs no longer answering) is rediscovered
   and replaces the set; Home Assistant is disconnected so it re-reads the
   entity list. A silent stove only marks the values unknown.
+- **Watching all endpoints** (`app/endpoints.c`) — after each round of Home
+  Assistant values the module reads the next 64 of the other endpoints. For
+  each endpoint that changed it keeps the last 5 different values, how often
+  each was seen and since when, and the number of changes. Kept in RAM: it
+  survives restarts and uploads, not a power cut (218 values in total).
+  Boards that repeat their read-only values under several IDs are recognised;
+  only the first of the repeats is read.
+- **Your own names and selection** on `/datapoints` (needs the upload
+  password): filter by all / changed / ESPHome, name an endpoint (128 names,
+  32 bytes each), and choose which ones are offered to ESPHome (1 to 128).
+  Chosen or named endpoints are enabled in Home Assistant by default. Both
+  are kept in flash. Home Assistant is disconnected briefly to read the new
+  list. *Automatic selection* goes back to the default choice.
 - **Known datapoints** (`app/dpinfo.c`) — IDs the table knows get a name,
   unit and type, and only take effect if the stove actually answers them:
   - sensors with units: exhaust / room / boiler / puffer temperature (°C),
@@ -113,7 +126,7 @@ local, cloud-free setup experience, over-the-air updates, and a native
   parameters (within the control's range) and those three commands are
   accepted; anything else is refused and the control snaps back.
 - **Status page** shows the link state, whether Home Assistant is connected, and
-  has a *Rediscover stove datapoints* button; `/datapoints` shows the full result of the last discovery (kept in the OTA staging flash, so a firmware upload clears it), `GET /datapoints.txt` the same as text; `GET /stove.txt` lists the link state
+  has a *Rediscover stove datapoints* button; `/datapoints` lists all endpoints (kept in the OTA staging flash; after a firmware upload they are discovered again by themselves), `GET /datapoints.txt` and `GET /changes.txt` the same as text; `GET /stove.txt` lists the link state
   (incl. confirmed/failed writes and `ha=` connected API clients) and every raw value.
 - **Status LEDs** (all three on the module):
 
@@ -408,6 +421,9 @@ the ESP32, see above). `build/fw.elf` must match the firmware on the module.
   - 2 min with new connections every 10 s: every second page load fails, all
     of them after ~3.5 min. The link check did **not** notice this within the
     4.5 min observed. Cause unknown.
+- Names and the selection of endpoints were tested on the module with a
+  minimal ESPHome client, not yet with Home Assistant itself. After renaming,
+  Home Assistant may keep the old entity ID.
 - **A fixed access point is not guaranteed.** The Wi-Fi chip's driver can only
   be told a channel. If several access points of the network share one, the
   chip chooses; the module checks the MAC address and tries again.
@@ -423,6 +439,7 @@ the ESP32, see above). `build/fw.elf` must match the firmware on the module.
 |-----------|-----------------------------|
 | `0x00000` | bootloader (8 KB)           |
 | `0x02000` | application                 |
+| `0x1E000` | names given to endpoints    |
 | `0x20000` | OTA staging, between uploads the list of the last discovery |
 | `0x3E000` | config (Wi-Fi credentials)  |
 | `0x3E400` | remembered stove datapoints |
