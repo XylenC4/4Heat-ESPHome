@@ -197,6 +197,9 @@ local, cloud-free setup experience, over-the-air updates, and a native
 > (`EXTRA=-DSTOVE_SIM ./build.sh ...`) replaces the UART with a simulated board
 > configured via `POST /stove-sim`; never ship it.
 
+An example dashboard for a Clima600 (diagram, output states, chart) is in
+[`examples/home-assistant`](examples/home-assistant/README.md).
+
 ## Layout
 
 ```
