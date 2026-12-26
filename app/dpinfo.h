@@ -19,6 +19,7 @@ enum {
 #define DPF_TEMP      0x08   /* device_class temperature */
 #define DPF_PRESSURE  0x10   /* device_class pressure */
 #define DPF_CENTI     0x20   /* raw value is 1/100 of the unit */
+#define DPF_DECI      0x40   /* raw value is 1/10 of the unit */
 
 typedef struct { uint16_t code; const char *text; } dpopt_t;
 

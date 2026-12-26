@@ -63,7 +63,7 @@
 #define API_VER_MINOR 10
 
 /* firmware version, shown on Home Assistant's device page (DeviceInfo) */
-#define FW_VERSION     "1.8.0"
+#define FW_VERSION     "1.8.1"
 
 #define KEY_BTN_ON     9u      /* datapoint keys have a letter in bits 24..31 */
 #define KEY_BTN_OFF    10u
@@ -113,7 +113,8 @@ static int nent(void) { return IDX_DP0 + (int)g_dp_count + n_raw(); }
 static int nth_raw(int k){ int j; for (j=0;j<(int)g_dp_count;j++) if (has_raw_number(j) && k-- == 0) return j; return -1; }
 static float dp_float(int j){
 	const dpinfo_t *i = dp_info(j);
-	return (i && (i->flags & DPF_CENTI)) ? (float)g_dp[j].val / 100.0f : (float)g_dp[j].val;
+	float v = (float)g_dp[j].val;
+	return !i ? v : (i->flags & DPF_CENTI) ? v / 100.0f : (i->flags & DPF_DECI) ? v / 10.0f : v;
 }
 
 /* thermostat: state + setpoint required, room temperature optional */
@@ -252,6 +253,7 @@ static void list_dp(apicli_t *c, pbuf *p, int j){
 	if (k == DPK_SENSOR) {
 		if (i) pb_opt_string(p, 6, i->unit);
 		if (i && (i->flags & DPF_CENTI)) pb_varint_field(p, 7, (i->flags & DPF_TEMP) ? 1 : 2);   /* decimals */
+		if (i && (i->flags & DPF_DECI)) pb_varint_field(p, 7, 1);
 		pb_opt_string(p, 9, dev_class(i));
 		pb_varint_field(p, 10, SC_MEASUREMENT);
 		pb_opt_bool(p, 12, off);

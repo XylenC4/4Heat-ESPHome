@@ -486,6 +486,7 @@ static int list_fill(cli_t *c)
 			if (txt) n=sapp(b,n,max,txt);
 			else if (num) {
 				if (d->flags & DPF_CENTI) { uint32_t a = (int32_t)v < 0 ? 0u-v : v; if (a != v) b[n++]='-'; n=iapp(b,n,max,(int)(a/100u)); b[n++]='.'; b[n++]=(char)('0'+a/10u%10u); b[n++]=(char)('0'+a%10u); }
+				else if (d->flags & DPF_DECI) { n=iapp(b,n,max,(int)(v/10u)); b[n++]='.'; b[n++]=(char)('0'+v%10u); }   /* never negative */
 				else n=iapp(b,n,max,(int)v);
 				if (d->unit) { b[n++]=' '; n=sapp(b,n,max,d->unit); }
 			}

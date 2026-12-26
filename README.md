@@ -121,9 +121,10 @@ local, cloud-free setup experience, over-the-air updates, and a native
   stove, so it has a table of its own and is **only read**: no buttons,
   thermostat or number controls in Home Assistant, and the module refuses every
   write. Named are T1–T5 (`J30069`–`J30073`, with the meaning they have in system
-  6), THS403/THS404 (`B20039`, `B20040`) and, marked "(unconfirmed)", the outputs
-  (`J30016`) and THS405, THS201 and THS300 with their hystereses. All other
-  endpoints keep their raw names.
+  6), THS300, THS403, THS404, THS408, COU001, TIM000–TIM006, TIM008, TIM009,
+  TIM011 and TIM012, and the outputs, THS201, THS301, THS405, THS407 and the
+  hystereses. Names marked "(unconfirmed)" fit the controller's display, but not
+  only at this place. All other endpoints keep their raw names.
 - **Stove controls** in Home Assistant:
   - a **Stove** thermostat (when the stove reports state + setpoint): Off/Heat
     turns the stove off/on, the target temperature writes the room setpoint,
