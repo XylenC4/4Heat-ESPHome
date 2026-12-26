@@ -121,10 +121,18 @@ local, cloud-free setup experience, over-the-air updates, and a native
   `B20182` (the controller's service password, on boards that report it) is
   published as "Service password", disabled by default. The meanings come from
   documentation of other boards and are not yet confirmed on every stove.
+- **Read and write single values** on `/datapoints`: *Read* asks the controller for
+  the value now. *Write* (settings `B…` only, needs the upload password) shows the
+  allowed range, asks for confirmation, and reads the value back. The module itself
+  refuses values outside a known range; for the Clima600 that is the stricter one of
+  its display and its manual. Settings without a known range can be written too,
+  after a warning. Tested on a Clima600
+  with positive values, which read back as written; negative values, and whether a
+  written value survives a power cut, are not tested yet.
 - **Clima600 heating controller** (Tiemme, product code `SYEVO0000552`) — not a
-  stove, so it has a table of its own and is **only read**: no buttons,
+  stove, so it has a table of its own and is **only read** by Home Assistant: no buttons,
   thermostat or number controls in Home Assistant, and the module refuses every
-  write. Named are T1–T5 (`J30069`–`J30073`, with the meaning they have in system
+  write from there. Named are T1–T5 (`J30069`–`J30073`, with the meaning they have in system
   6), THS300, THS403, THS404, THS408, COU001, TIM000–TIM006, TIM008, TIM009,
   TIM011 and TIM012, and THS201, THS301, THS405, THS407 and the
   hystereses. Names marked "(unconfirmed)" fit the controller's display, but not

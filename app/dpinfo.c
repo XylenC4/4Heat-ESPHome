@@ -97,7 +97,8 @@ static const dpinfo_t k_info[] = {
    Names without UNC: the values on the controller's display fit only here
    (THS300: also changed at the same time). The others fit in more than one
    place, or are not on the display, and are concluded from their order. What T1-T5 measure depends
-   on the system chosen on the controller; the names are those of system 6. */
+   on the system chosen on the controller; the names are those of system 6.
+   Ranges: the stricter of the controller's display and its manual. */
 #define UNC " (unconfirmed)"
 /* relay outputs P1-P6 = bits 0-5 of J30016, used as in system 6 */
 static const dpopt_t c6_out[] = {
@@ -106,32 +107,32 @@ static const dpopt_t c6_out[] = {
 	{ 4, "P5 burner request" UNC }, { 5, "P6 heating pump" },
 	{ 6, "Bit 6 (unknown)" }, { 7, "Bit 7 (unknown)" } };
 static const dpinfo_t k_clima600[] = {
-	{ 20012, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim000", "TIM000 frost protection pump run time", "s", 0, 0,0, 0,0 },
-	{ 20013, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim001", "TIM001 frost protection pump pause", "min", 0, 0,0, 0,0 },
-	{ 20015, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim002", "TIM002 mixer total closing time", "s", 0, 0,0, 0,0 },
-	{ 20016, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim003", "TIM003 mixer total opening time", "s", 0, 0,0, 0,0 },
-	{ 20017, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim004", "TIM004 mixer check time", "s", 0, 0,0, 0,0 },
-	{ 20022, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim008", "TIM008 mixer closing step", "s", 0, 0,0, 0,0 },
-	{ 20023, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim009", "TIM009 mixer opening step", "s", 0, 0,0, 0,0 },
-	{ 20024, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim005", "TIM005 pump anti-block interval", "d", 0, 0,0, 0,0 },
-	{ 20025, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim006", "TIM006 pump anti-block run time", "min", 0, 0,0, 0,0 },
-	{ 20036, DPK_SENSOR, DPF_DIAG|DPF_DECI, "cou001", "COU001 heating curve" UNC, 0, 0, 0,0, 0,0 },
-	{ 20039, DPK_SENSOR, DPF_DIAG, "ths403", "THS403 day correction", "K", 0, 0,0, 0,0 },
-	{ 20040, DPK_SENSOR, DPF_DIAG, "ths404", "THS404 night correction", "K", 0, 0,0, 0,0 },
-	{ 20043, DPK_SENSOR, DPF_DIAG|DPF_TEMP, "ths405", "THS405 flow safety limit" UNC, "°C", 0, 0,0, 0,0 },
-	{ 20044, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "hys405", "HYS405 hysteresis" UNC, "K", 0, 0,0, 0,0 },
-	{ 20076, DPK_SENSOR, DPF_DISABLED|DPF_DIAG|DPF_TEMP, "ths201", "THS201 burner request stop" UNC, "°C", 0, 0,0, 0,0 },
-	{ 20077, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "hys201", "HYS201 hysteresis" UNC, "K", 0, 0,0, 0,0 },
-	{ 20078, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "ths300", "THS300 burner request start", "K", 0, 0,0, 0,0 },
-	{ 20079, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "hys300", "HYS300 hysteresis" UNC, "K", 0, 0,0, 0,0 },
-	{ 20086, DPK_SENSOR, DPF_DISABLED|DPF_DIAG|DPF_TEMP, "ths301", "THS301 heating pump minimum" UNC, "°C", 0, 0,0, 0,0 },
-	{ 20087, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "hys301", "HYS301 hysteresis" UNC, "K", 0, 0,0, 0,0 },
-	{ 20088, DPK_SENSOR, DPF_DISABLED|DPF_DIAG|DPF_TEMP, "ths407", "THS407 maximum flow temperature" UNC, "°C", 0, 0,0, 0,0 },
-	{ 20089, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "hys407", "HYS407 hysteresis" UNC, "K", 0, 0,0, 0,0 },
-	{ 20094, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim011", "TIM011 anti-legionella hold time", "min", 0, 0,0, 0,0 },
-	{ 20095, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim012", "TIM012 anti-legionella interval", "h", 0, 0,0, 0,0 },
-	{ 20098, DPK_SENSOR, DPF_DISABLED|DPF_DIAG|DPF_TEMP, "ths408", "THS408 minimum flow temperature", "°C", 0, 0,0, 0,0 },
-	{ 20099, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "hys408", "HYS408 hysteresis" UNC, "K", 0, 0,0, 0,0 },
+	{ 20012, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim000", "TIM000 frost protection pump run time", "s", 0, 0,0, 1,600 },
+	{ 20013, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim001", "TIM001 frost protection pump pause", "min", 0, 0,0, 0,600 },
+	{ 20015, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim002", "TIM002 mixer total closing time", "s", 0, 0,0, 1,300 },
+	{ 20016, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim003", "TIM003 mixer total opening time", "s", 0, 0,0, 1,300 },
+	{ 20017, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim004", "TIM004 mixer check time", "s", 0, 0,0, 0,300 },
+	{ 20022, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim008", "TIM008 mixer closing step", "s", 0, 0,0, 1,60 },
+	{ 20023, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim009", "TIM009 mixer opening step", "s", 0, 0,0, 1,60 },
+	{ 20024, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim005", "TIM005 pump anti-block interval", "d", 0, 0,0, 1,30 },
+	{ 20025, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim006", "TIM006 pump anti-block run time", "min", 0, 0,0, 1,30 },
+	{ 20036, DPK_SENSOR, DPF_DIAG|DPF_DECI, "cou001", "COU001 heating curve" UNC, 0, 0, 0,0, 0,24 },
+	{ 20039, DPK_SENSOR, DPF_DIAG, "ths403", "THS403 day correction", "K", 0, 0,0, -10,50 },
+	{ 20040, DPK_SENSOR, DPF_DIAG, "ths404", "THS404 night correction", "K", 0, 0,0, -30,10 },
+	{ 20043, DPK_SENSOR, DPF_DIAG|DPF_TEMP, "ths405", "THS405 flow safety limit" UNC, "°C", 0, 0,0, 20,90 },
+	{ 20044, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "hys405", "HYS405 hysteresis" UNC, "K", 0, 0,0, 0,10 },
+	{ 20076, DPK_SENSOR, DPF_DISABLED|DPF_DIAG|DPF_TEMP, "ths201", "THS201 burner request stop" UNC, "°C", 0, 0,0, 0,80 },
+	{ 20077, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "hys201", "HYS201 hysteresis" UNC, "K", 0, 0,0, 0,20 },
+	{ 20078, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "ths300", "THS300 burner request start", "K", 0, 0,0, 0,80 },
+	{ 20079, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "hys300", "HYS300 hysteresis" UNC, "K", 0, 0,0, 0,10 },
+	{ 20086, DPK_SENSOR, DPF_DISABLED|DPF_DIAG|DPF_TEMP, "ths301", "THS301 heating pump minimum" UNC, "°C", 0, 0,0, 0,80 },
+	{ 20087, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "hys301", "HYS301 hysteresis" UNC, "K", 0, 0,0, 0,20 },
+	{ 20088, DPK_SENSOR, DPF_DISABLED|DPF_DIAG|DPF_TEMP, "ths407", "THS407 maximum flow temperature" UNC, "°C", 0, 0,0, 20,90 },
+	{ 20089, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "hys407", "HYS407 hysteresis" UNC, "K", 0, 0,0, 0,10 },
+	{ 20094, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim011", "TIM011 anti-legionella hold time", "min", 0, 0,0, 1,100 },
+	{ 20095, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "tim012", "TIM012 anti-legionella interval", "h", 0, 0,0, 1,480 },
+	{ 20098, DPK_SENSOR, DPF_DISABLED|DPF_DIAG|DPF_TEMP, "ths408", "THS408 minimum flow temperature", "°C", 0, 0,0, 10,90 },
+	{ 20099, DPK_SENSOR, DPF_DISABLED|DPF_DIAG, "hys408", "HYS408 hysteresis" UNC, "K", 0, 0,0, 0,10 },
 	{ 30016, DPK_SENSOR, DPF_DISABLED|DPF_DIAG|DPF_BITS, "outputs", "Outputs P1-P6", 0, 0, c6_out,8, 0x3C,0 },
 	{ 30069, DPK_SENSOR, DPF_TEMP, "t1", "T1 outside", "°C", 0, 0,0, 0,0 },
 	{ 30070, DPK_SENSOR, DPF_TEMP, "t2", "T2 buffer bottom", "°C", 0, 0,0, 0,0 },

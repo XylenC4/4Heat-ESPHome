@@ -57,8 +57,18 @@ void stove_link_rescan(void);      /* forget nothing yet; rediscover now */
 /* Queue a write; it goes out between queries, is retried 3x and the board's
    echo updates the value. Allowed: 'B' + a discovered read/write parameter
    (0..999999999), or 'J' + STOVE_CMD_* with value 1. Returns 0 or -1 (refused).
-   A board that is no stove (stove_link_readonly) gets no writes at all. */
+   A board that is no stove (stove_link_readonly) gets none of these. */
 int  stove_link_write(char letter, uint32_t id, uint32_t value);
+/* One value for the web page: read it now, or write a setting (B) and read it
+   back. Every board; only IDs of the discovery list, one at a time.
+   0 = started, -1 = busy, -2 = not in the list (or discovery running),
+   -3 = not a setting, -4 = outside dp_range(). */
+int  stove_link_get(uint32_t key);
+int  stove_link_put(uint32_t key, int32_t v);
+/* how the last one went: 0 = running, 1 = *v read (put: and as written),
+   2 = put: the board shows *v instead, 3 = no answer, 4 = none yet */
+int  stove_link_result(uint32_t *key, int32_t *v);
+int  dp_range(uint32_t key, int32_t *lo, int32_t *hi);   /* 1 = known range, 0 = only the format's */
 
 #ifdef STOVE_SIM
 /* test build only: the UART is replaced by a simulated board.

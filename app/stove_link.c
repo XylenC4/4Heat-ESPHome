@@ -153,7 +153,8 @@ static void on_frame(const uint8_t *f)
 	g_link_rx_frames++;
 	if (s_wait && s_in_write) {
 		/* the board echoes a write with the same letter (B) or the query letter (I) */
-		if (id == s_q_id && (f[0] == s_q_letter || f[0] == s_q_letter - 1)) {
+		int rd = s_q_letter == 'A' || s_q_letter == 'I';   /* or a read asked for by the web page */
+		if (id == s_q_id && (rd ? f[0] == s_q_letter + 1 : f[0] == s_q_letter || f[0] == s_q_letter - 1)) {
 			memcpy(s_r_val, f + 6, 12);
 			s_got = 1;
 		}
@@ -397,11 +398,66 @@ static void start_write(void)
 	tx_write();
 }
 
+/* ---- one value for the web page ---- */
+static uint32_t s_op_key;
+static int32_t  s_op_v, s_op_want;
+static uint8_t  s_op_put, s_op_st = 4;
+
+static void op_done(wr_t w)
+{
+	uint32_t key = DP_KEY(w.l + 1, w.id);
+	int d = stove_find(key);
+	if (!s_got || !stove_decode(key, s_r_val, &s_op_v)) { s_op_st = 3; return; }
+	if (d >= 0) stove_set_value(d, 1, s_op_v);
+	ep_seen(key, s_op_v);
+	s_op_st = s_op_put && s_op_v != s_op_want ? 2 : 1;
+}
+
+static void op_queue(char l, uint32_t id, uint32_t v)
+{
+	s_wq[s_wq_n].l = l; s_wq[s_wq_n].id = id; s_wq[s_wq_n].v = v;
+	s_wq_n++;
+}
+
+int dp_range(uint32_t key, int32_t *lo, int32_t *hi)
+{
+	const dpinfo_t *i = dpinfo_find(key);
+	*lo = -32768; *hi = 32767;                     /* what stove_decode() can show */
+	if (!i || (i->flags & DPF_BITS)) return 0;
+	if (i->kind == DPK_SELECT && i->nopts) { *lo = i->opts[0].code; *hi = i->opts[i->nopts - 1].code; return 1; }
+	if (!i->min && !i->max) return 0;
+	*lo = i->min; *hi = i->max;
+	return 1;
+}
+
+static int op_start(uint32_t key, int put, int32_t v)
+{
+	if (!s_op_st || s_wq_n + 2 > WQ_MAX) return -1;
+	if (g_link_state == LINK_SCAN || !stove_link_known_board() || scanlog_find(key) < 0) return -2;
+	if (put) {
+		int32_t lo, hi;
+		if (DP_LETTER(key) != 'B') return -3;
+		dp_range(key, &lo, &hi);
+		if (v < lo || v > hi) return -4;
+		op_queue('B', DP_ID(key), v < 0 ? (uint32_t)(v + 65536) : (uint32_t)v);   /* as the board shows it */
+	}
+	op_queue((char)(DP_LETTER(key) - 1), DP_ID(key), 0);
+	s_op_key = key; s_op_put = (uint8_t)put; s_op_want = v; s_op_st = 0;
+	return 0;
+}
+int stove_link_get(uint32_t key) { return op_start(key, 0, 0); }
+int stove_link_put(uint32_t key, int32_t v) { return op_start(key, 1, v); }
+int stove_link_result(uint32_t *key, int32_t *v) { *key = s_op_key; *v = s_op_v; return s_op_st; }
+
 static void write_done(void)
 {
 	wr_t w = s_wq[0];
 	uint8_t i;
 	if (!s_got && ++s_wr_tries < WRITE_TRIES) { tx_write(); return; }
+	if (w.l == 'A' || w.l == 'I') {
+		op_done(w);
+		goto next;
+	}
 	if (w.l == 'B') {                              /* show the confirmed (or old) value */
 		int d = stove_find(DP_KEY('B', w.id));
 		int32_t v;
@@ -410,6 +466,7 @@ static void write_done(void)
 	}
 	if (s_got) { g_link_writes_ok++; mb_log("stove: write confirmed"); }
 	else       { g_link_writes_failed++; mb_log("stove: write not confirmed"); }
+next:
 	for (i = 1; i < s_wq_n; i++) s_wq[i-1] = s_wq[i];
 	s_wq_n--;
 	if (s_wq_n) { s_wr_tries = 0; tx_write(); return; }

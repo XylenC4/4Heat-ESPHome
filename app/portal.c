@@ -208,7 +208,7 @@ static int form_field(const char *body, int blen, const char *key, char *out, in
 
 /* ---------- HTTP responses ---------- */
 #define HDR_HTML_S \
-	"HTTP/1.0 200 OK\r\nContent-Type:text/html\r\nConnection:close\r\n\r\n"
+	"HTTP/1.0 200 OK\r\nContent-Type:text/html;charset=utf-8\r\nConnection:close\r\n\r\n"
 static const char HDR_HTML[] = HDR_HTML_S;
 
 /* shared <head> + CSS (compact) */
@@ -383,7 +383,7 @@ static int page_status(char *b, int max)
 	}
 	if (*stove_link_info(0)) {
 		n=sapp(b,n,max,"</p><p>Controller: ");
-		if (stove_link_board() == BOARD_CLIMA600) n=sapp(b,n,max,"Clima600, only read, ");
+		if (stove_link_board() == BOARD_CLIMA600) n=sapp(b,n,max,"Clima600, ");
 		for (i=0;i<BOARD_INFOS;i++) {
 			if (i) n=sapp(b,n,max,", ");
 			n=sapp(b,n,max,k_infos[i]); n=sapp(b,n,max," ");
@@ -437,6 +437,7 @@ static int page_stove_txt(char *b, int max)
 
 /* One line per answer of the last discovery: "id;raw;name;readable value;flags",
    A DPF_BITS datapoint is followed by "J30016.0;1;name;on;b" for each bit.
+   ";min;max;divisor" follow if known: range of a setting (raw), decimals.
    flags: e = offered to ESPHome, n = named by the user, =J30070 = repeats that one.
    Sent in pieces of one buffer each (c->list = next entry). First line:
    "#discovery running;IDs asked;of;user's selection;max. selection;entries". */
@@ -501,6 +502,15 @@ static int list_fill(cli_t *c)
 		if (dp >= 0) b[n++]='e';
 		if (own) b[n++]='n';
 		if (canon != e->key) { b[n++]='='; b[n++]=DP_LETTER(canon); n=iapp(b,n,max,(int)DP_ID(canon)); }
+		{
+			int32_t lo, hi;
+			int rg = DP_LETTER(e->key) == 'B' && dp_range(e->key, &lo, &hi), dv = !d ? 0 : d->flags & DPF_CENTI ? 100 : d->flags & DPF_DECI ? 10 : 0;
+			if (rg || dv) {
+				b[n++]=';'; if (rg) n=iapp(b,n,max,(int)lo);
+				b[n++]=';'; if (rg) n=iapp(b,n,max,(int)hi);
+				if (dv) { b[n++]=';'; n=iapp(b,n,max,dv); }
+			}
+		}
 		b[n++]='\n';
 		if (d && num && (d->flags & DPF_BITS)) for (k=0;k<8;k++) {
 			b[n++] = DP_LETTER(e->key); n=iapp(b,n,max,(int)DP_ID(e->key));
@@ -516,16 +526,16 @@ static int list_fill(cli_t *c)
 
 /* Sent straight from flash (tx_start_p): too big for the buffer. */
 static const char PAGE_DATAPOINTS[] = HDR_HTML_S HEAD_S
-"<style>body{max-width:900px}table{width:100%;border-collapse:collapse}td,th{padding:3px 6px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}"
+"<style>body{max-width:1050px}table{width:100%;border-collapse:collapse}td,th{padding:3px 6px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}"
 "td input{width:auto;margin:3px}.f{display:flex;gap:6px}.f button{background:#999}.f .on{background:#c0392b}.n{cursor:pointer;color:#c0392b}small{color:#777}"
 "th{white-space:nowrap}.v{cursor:pointer;color:#999;padding:0 4px}.v.on{color:#c0392b}#m{position:absolute;background:#fff;border:1px solid #999;border-radius:7px;padding:8px;width:250px;box-shadow:0 3px 12px #0004}"
 "#m div{max-height:260px;overflow:auto}#m label{display:block;color:#222}#m label input{width:auto;margin:3px 6px 3px 0}#m .f button{padding:5px}</style>"
 "<h2>Datapoints</h2><p id=i>Loading&hellip;</p>"
 "<div class=f><button id=all>All</button><button id=chg>Changed</button><button id=esp>ESPHome</button></div>"
 "<input id=q placeholder='Search ID, name or value' oninput=draw()>"
-"<input type=password id=w placeholder='Upload password (to save names or the selection)'>"
+"<input type=password id=w placeholder='Upload password (to save names or the selection, or to write a value)'>"
 "<div class=f><button id=sv class=on onclick=save()>Save ESPHome selection</button><button onclick=auto()>Automatic selection</button></div><p id=s></p>"
-"<table><thead><tr><th>ESP<th>ID<th>Name<th>Value<th>Changes<th>Last values (times seen, since)<tr><td><input type=checkbox id=a onchange=all()><td colspan=5>All shown</thead><tbody id=t></tbody></table><p><a href='/'>&larr; Back</a></p><div id=m hidden></div>"
+"<table><thead><tr><th>ESP<th>ID<th>Name<th>Value<th>Access<th>Limits<th>Changes<th>Last values (times seen, since)<tr><td><input type=checkbox id=a onchange=all()><td colspan=7>All shown</thead><tbody id=t></tbody></table><p><a href='/'>&larr; Back</a></p><div id=m hidden></div>"
 "<script>var $=x=>document.getElementById(x),R=[],M={},P={},S=[],V={},Z=[],N=0,H=0,B=0,F='all',o,T,MS=x=>$('s').textContent=x;"   /* N entries received, H rows shown, Z repeats waiting for their value */
 "function post(u,b){return fetch(u,{method:'POST',headers:{'X-OTA-Password':$('w').value},body:b}).then(r=>r.text().then(t=>{MS(t);return r.ok}))}"
 "function ago(s){return s=='-'?'before':s<60?s+' s ago':s<3600?(s/60|0)+' min ago':(s/3600).toFixed(1)+' h ago'}"
@@ -538,7 +548,18 @@ static const char PAGE_DATAPOINTS[] = HDR_HTML_S HEAD_S
 "else{MS('');l.forEach(r=>{pick(r,v);r.t.cells[0].firstChild.checked=v})}info()}"
 /* Column filters: X[column] = {q: text it must contain, s: set of values, i: 1 = only
    those in the set, 0 = all but those}. cv() = text of a column, w = filter to skip. */
-"var X={},cv=(r,c)=>{var u=r.p||r,m=r.p?0:M[r[0]];return c==0?want(u)?'on':'off':c==1?r[0]:c==2?r[2]:c==3?r[3]||r[1]:!m?'':c==4?m[0]:m.slice(1).map(v=>v.split(',')[0]).join(', ')};"
+"var fmt=(r,v)=>r[7]?(v/r[7]).toFixed(r[7]>10?2:1):v+'',lim=r=>r[6]?fmt(r,r[5])+' to '+fmt(r,r[6]):'';"
+/* new raw value v for row r: number and unit */
+"function setv(r,v){var f=fmt(r,r[1]);r[3]=(r[3]||'').startsWith(f)?fmt(r,v)+r[3].slice(f.length):'';r[1]=v+''}"
+"async function op(r,w){var t=r[0]+(r[2]?' '+r[2]:''),v,d=+r[7]||1,u,x;if(w){u=(r[3]||'').startsWith(fmt(r,r[1]))?r[3].slice(fmt(r,r[1]).length):'';"
+"v=prompt('Write '+t+'\\nNow: '+(r[3]||r[1])+'\\n'+(lim(r)?'Allowed: '+lim(r)+u:'Limits unknown'),fmt(r,r[1]));if(v===null)return;v=v.trim().replace(',','.');"
+"if(!/^-?\\d+(\\.\\d+)?$/.test(v)||Math.abs(v*d-Math.round(v*d))>1e-6)return MS('Not written: not a valid number');v=Math.round(v*d);if(r[6]&&(v<+r[5]||v>+r[6]))return MS('Not written: allowed is '+lim(r)+u);"
+"if(!confirm('Write to the controller?\\n\\n'+t+'\\nfrom '+(r[3]||r[1])+' to '+fmt(r,v)+u+(r[2].includes('(unconfirmed)')?'\\n\\nThe name of this setting is not confirmed: it could be another one.':r[6]?'':'\\n\\nMeaning and limits of this setting are unknown. A wrong value can disturb the heating.')))return}"
+"MS((w?'Writing ':'Reading ')+t+'\u2026');try{x=await fetch(w?'/dp-write':'/dp-read?'+r[0],w?{method:'POST',headers:{'X-OTA-Password':$('w').value},body:r[0]+' '+v}:{});if(!x.ok)return MS(await x.text());"
+"for(var i=0;i<60;i++){await new Promise(f=>setTimeout(f,500));x=(await(await fetch('/dp-op')).text()).split(';');if(x[0]!=r[0])return MS(t+': result not known');if(x[1]!='0')break}"
+"if(x[1]=='1'||x[1]=='2'){setv(r,x[2]);var o=r.t;if(o&&o.isConnected){H--;o.replaceWith(row(r))}R.filter(b=>b.p==r).forEach(b=>{b[1]=(r[1]>>b[0].split('.')[1]&1)+'';b[3]=b[1]>0?'on':'off';if(b.t&&b.t.isConnected)b.t.replaceWith(row(b))});info()}"
+"MS(t+': '+(x[1]=='1'?(w?'written, the controller now shows ':'')+(r[3]||r[1]):x[1]=='2'?'NOT accepted, the controller shows '+(r[3]||r[1]):'no answer'))}catch(e){MS('Failed: '+e.message)}}"
+"var X={},cv=(r,c)=>{var u=r.p||r,m=r.p?0:M[r[0]];return c==0?want(u)?'on':'off':c==1?r[0]:c==2?r[2]:c==3?r[3]||r[1]:c==4?r.p?'':r[0][0]=='B'?'read/write':'read':c==5?lim(r):!m?'':c==6?m[0]:m.slice(1).map(v=>v.split(',')[0]).join(', ')};"
 "function pass(r,w){var q=$('q').value.toLowerCase(),u=r.p||r,c,x;if(F=='chg'&&!M[u[0]]||F=='esp'&&!esp(u)&&!want(u)||q&&!(u[0]+' '+r.join(' ')).toLowerCase().includes(q))return 0;"
 "for(c in X)if(c!=w){x=cv(r,c);if(!x.toLowerCase().includes(X[c].q)||X[c].s.has(x)!=X[c].i)return 0}return 1}"
 "function mark(){document.querySelectorAll('.v').forEach((e,c)=>e.classList.toggle('on',c in X))}"
@@ -555,7 +576,7 @@ static const char PAGE_DATAPOINTS[] = HDR_HTML_S HEAD_S
 "var o=r.t=document.createElement('tr'),k=document.createElement('input'),e,a=x=>{e=o.insertCell();e.textContent=x;return e};"
 "k.type='checkbox';k.checked=want(r);k.onchange=()=>{pick(r,k.checked);info()};a('');r.p||e.append(k);"
 "a(r[0]);var m=r[4].split('=')[1];if(m){var z=document.createElement('small');z.textContent=' = '+m;e.append(z)}"
-"a(r[2]||'(name)');if(!r.p){e.className='n';e.onclick=()=>name(r)}a(r[3]||r[1]);a(c?c[0]:'');"
+"a(r[2]||'(name)');if(!r.p){e.className='n';e.onclick=()=>name(r)}a(r[3]||r[1]);a('');if(!r.p)[['Read',0],['Write',1]].forEach(k=>{if(k[1]&&r[0][0]!='B')return;var y=document.createElement('span');y.className='n';y.textContent=k[0]+' ';y.onclick=()=>op(r,k[1]);e.append(y)});a(lim(r));a(c?c[0]:'');"
 "a(c?c.slice(1).map(v=>{v=v.split(',');return v[0]+' ('+v[1]+'x, '+ago(v[2])+')'}).join(', '):'');return o}"
 "function draw(){H=0;var f=document.createDocumentFragment();['all','chg','esp'].forEach(x=>$(x).className=x==F?'on':'');R.forEach(r=>f.append(row(r)));$('t').replaceChildren(f);info()}"
 "function name(r){var x=prompt('Name for '+r[0]+' (empty = default)',r[2]);if(x!==null)post('/dp-name',r[0]+' '+x).then(k=>{if(k)load(1)})}"
@@ -568,7 +589,7 @@ static const char PAGE_DATAPOINTS[] = HDR_HTML_S HEAD_S
 "async function get(u,cb){var d=(await fetch(u)).body.getReader(),t=new TextDecoder(),b='',x,l;do{x=await d.read();b+=t.decode(x.value||new Uint8Array(),{stream:!x.done});l=b.split('\\n');b=l.pop();cb(l)}while(!x.done)}"
 "function clear(){R=[];V={};Z=[];N=0}"
 "function chg(l){var z=F=='all'&&!Object.keys(X).length;M={};l.forEach(y=>{y=y.split(';');M[y[0]]=y.slice(1)});"
-"R.forEach(r=>{if(r.p){r[1]=(r.p[1]>>r[0].split('.')[1]&1)+'';r[3]=r[1]>0?'on':'off'}else{var c=M[r[0]],v=c&&c[1].split(',')[0];if(!c)return;if(v!=r[1]){r[3]=r[3].startsWith(r[1])?v+r[3].slice(r[1].length):'';r[1]=v}}"
+"R.forEach(r=>{if(r.p){r[1]=(r.p[1]>>r[0].split('.')[1]&1)+'';r[3]=r[1]>0?'on':'off'}else{var c=M[r[0]],v=c&&c[1].split(',')[0];if(!c)return;if(v!=r[1])setv(r,v)}"
 "var t=r.t;if(z&&t){r.p||H--;t.replaceWith(row(r))}});z?info():draw()}"
 /* rows of the short list; quiet = the old table stays until all is there */
 "function fill(l,quiet){var n=R.length,f=document.createDocumentFragment();l.forEach(y=>{if(!y)return;if(y[0]!='*'){y=y.split(';');if(y[0].includes('.'))y.p=o;else V[y[0]]=y[1],o=y,N++;R.push(y);return}"
@@ -585,7 +606,14 @@ static const char PAGE_DATAPOINTS[] = HDR_HTML_S HEAD_S
 "function tick(all){if(document.hidden)T=setTimeout(tick,3e3,all);else load(all)}"
 "['all','chg','esp'].forEach(x=>$(x).onclick=()=>{F=x;draw()});load()</script>";
 
-/* POST /dp-name "J30070 name" and POST /dp-select "+J30070-B20005..." or "auto" */
+static const char *op_text(int q)
+{
+	return q == 0 ? RESP("200 OK", "Started") : q == -1 ? RESP("409 Conflict", "Busy: another value is being read or written") :
+	       q == -3 ? RESP("409 Conflict", "Not written: this is a measured value, not a setting") :
+	       RESP("409 Conflict", "Not possible: unknown ID, or a discovery is running");
+}
+
+/* POST /dp-write "B20039 12" (raw value), POST /dp-name "J30070 name" and POST /dp-select "+J30070-B20005..." or "auto" */
 static int dp_edit(cli_t *c, int he, int name)
 {
 	const char *pw, *b = c->buf + he, *r;
@@ -596,6 +624,22 @@ static int dp_edit(cli_t *c, int he, int name)
 	else if (!otapw_check(pw, pn)) r = RESP("401 Unauthorized", "Refused: wrong or missing upload password");
 	else if (portal_ota_busy()) r = RESP("409 Conflict", "Refused: an upload is running");
 	else if (cl < 0 || n < cl) r = RESP("413 Content Too Large", "Too much at once");
+	else if (name == 2) {                          /* write "B20039 12" */
+		int32_t v = 0, lo, hi; int neg = cl > 7 && b[7] == '-', i = 7 + neg, q;
+		if (cl < 8 || cl > 14 || b[6] != ' ' || !stove_parse_key(b, &key)) i = cl + 1;
+		if (i == cl) i++;
+		for (; i < cl; i++) { if (b[i] < '0' || b[i] > '9') { i = cl + 1; break; } v = v * 10 + (b[i] - '0'); }
+		if (i > cl) r = RESP("400 Bad Request", "Not written: wrong input");
+		else {
+			q = stove_link_put(key, neg ? -v : v);
+			if (q == -4) {
+				static char m[120]; int k = 0;
+				dp_range(key, &lo, &hi);
+				k=sapp(m,k,sizeof(m),"HTTP/1.0 409 Conflict\r\nContent-Type:text/plain\r\nConnection:close\r\n\r\nNot written: allowed is ");
+				k=iapp(m,k,sizeof(m),(int)lo); k=sapp(m,k,sizeof(m)," to "); k=iapp(m,k,sizeof(m),(int)hi); m[k] = 0; r = m;
+			} else r = op_text(q);
+		}
+	}
 	else if (name) {
 		if (cl < 7 || b[6] != ' ' || !stove_parse_key(b, &key)) r = 0;
 		else {
@@ -781,6 +825,16 @@ static void handle_request(cli_t *c)
 	} else if (!strncmp(c->buf, "GET /datapoints", 15)) {
 		tx_start_p(c, PAGE_DATAPOINTS, sizeof(PAGE_DATAPOINTS) - 1);
 		return;
+	} else if (!strncmp(c->buf, "GET /dp-read?", 13)) {
+		uint32_t key;
+		n = sapp(c->buf, 0, sizeof(c->buf), op_text(stove_parse_key(c->buf + 13, &key) ? stove_link_get(key) : -2));
+	} else if (!strncmp(c->buf, "GET /dp-op", 10)) {   /* "B20039;state;value", see stove_link_result() */
+		uint32_t key; int32_t v; int st = stove_link_result(&key, &v);
+		n = sapp(c->buf, 0, sizeof(c->buf), "HTTP/1.0 200 OK\r\nContent-Type:text/plain\r\nConnection:close\r\n\r\n");
+		c->buf[n++] = key ? DP_LETTER(key) : '-'; n=iapp(c->buf,n,sizeof(c->buf),(int)DP_ID(key)); c->buf[n++]=';';
+		n=iapp(c->buf,n,sizeof(c->buf),st); c->buf[n++]=';'; n=iapp(c->buf,n,sizeof(c->buf),(int)v);
+	} else if (!gAp && !strncmp(c->buf, "POST /dp-write ", 15)) {
+		n = dp_edit(c, he, 2);
 	} else if (!gAp && !strncmp(c->buf, "POST /dp-name ", 14)) {
 		n = dp_edit(c, he, 1);
 	} else if (!gAp && !strncmp(c->buf, "POST /dp-select ", 16)) {

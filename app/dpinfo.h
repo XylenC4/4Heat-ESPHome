@@ -31,7 +31,7 @@ typedef struct {
 	const char *oid, *name, *unit, *icon;
 	const dpopt_t *opts;       /* DPK_TEXT/SELECT: code -> text pairs; DPF_BITS: bit -> name */
 	uint8_t  nopts;
-	uint16_t min, max;         /* DPK_NUMBER range */
+	int16_t  min, max;         /* range of a setting in raw units, 0,0 = unknown */
 } dpinfo_t;
 
 /* Entry for a datapoint key (DP_KEY). The controller board decides which table
