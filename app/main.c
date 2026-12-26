@@ -16,6 +16,7 @@
 #include "stove_link.h"
 #include "scanlog.h"
 #include "wifi_join.h"
+#include "wifilog.h"
 #include "led.h"
 #include "linkcheck.h"
 #include "wdt.h"
@@ -190,6 +191,7 @@ static void wifi_cb(uint8 u8MsgType, void *pvMsg)
 		if (p->u8CurrState==M2M_WIFI_CONNECTED) mb_log("sta link up");
 		else {
 			mb_log("sta link down");
+			g_join_err = p->u8ErrCode;
 			join_link_down();
 		}
 	} break;
@@ -218,6 +220,12 @@ static void wifi_cb(uint8 u8MsgType, void *pvMsg)
 		tstrM2MConnInfo *c = (tstrM2MConnInfo *)pvMsg;
 		if (!gApMode && c) join_conn_info(c->au8MACAddress, c->s8RSSI);
 	} break;
+	case M2M_WIFI_RESP_CURRENT_RSSI:
+		if (!gApMode && pvMsg && MB.state == 5) {
+			g_ap_rssi = *(sint8 *)pvMsg;
+			wifilog_rssi(g_ap_rssi);
+		}
+		break;
 	default: break;
 	}
 }
@@ -229,6 +237,7 @@ int main(void)
 	uint32_t t=0;
 
 	mb_init(); MB.d0 = FWVER; mb_log("boot"); MB.state=1;
+	wifilog_init(PM_RCAUSE);
 	link_check_init();         /* reboot count kept across our own reboots */
 	wdt_init();               /* ~8 s watchdog: auto-reset if we ever hang */
 	nvm_init();
@@ -282,6 +291,7 @@ int main(void)
 		esphome_tick(g_ms);
 		portal_tick(g_ms);
 		led_tick(g_ms);
+		wifilog_tick(g_ms, !gApMode && MB.state == 5);
 		if (!gApMode) { join_tick(g_ms); link_check_tick(g_ms); }
 #ifdef PIN_BLINK
 		pin_blink_tick(g_ms);

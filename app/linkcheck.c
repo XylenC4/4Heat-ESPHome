@@ -27,6 +27,7 @@
 #include "socket/include/socket.h"
 #include "socket/include/m2m_socket_host_if.h"  /* PING_ERR_* */
 #include "linkcheck.h"
+#include "wifilog.h"
 #include "dbg.h"
 #include "samd21_regs.h"
 
@@ -55,9 +56,10 @@ static void lc_show(void)
 	MB.link = (g_lc.reboots << 16) | ((uint32_t)g_armed << 15) | g_miss;
 }
 
-static void lc_reboot(const char *why)
+static void lc_reboot(const char *why, uint8_t code)
 {
 	mb_log(why);
+	wifilog_ev(WL_REBOOT, 0, 0, code);
 	g_lc.reboots++;
 	lc_show();
 	reboot();
@@ -65,14 +67,17 @@ static void lc_reboot(const char *why)
 
 static void ping_cb(uint32 ip, uint32 rtt, uint8 err)
 {
-	(void)ip; (void)rtt;
+	(void)ip;
+	wifilog_ping(err == PING_ERR_SUCCESS, rtt);
 	g_pending = 0;
 	if (err == PING_ERR_SUCCESS) {
 		if (!g_armed) mb_log("link check: gateway answers, armed");
+		if (g_miss) wifilog_ev(WL_PING_BACK, 0, 0, 0);
 		g_armed = 1;
 		g_miss = 0;
 	} else {
 		g_miss++;
+		wifilog_ev(WL_PING_LOST, 0, 0, g_miss);
 	}
 	lc_show();
 }
@@ -104,20 +109,26 @@ void link_check_tick(uint32_t ms)
 	if (MB.state != 5) {                  /* no IP (connecting or setup AP) */
 		if (g_up) { g_up = 0; g_down_since = ms; }
 		if (g_armed && ms - g_down_since >= NO_IP_MS)
-			lc_reboot("link check: no IP for 5 min, rebooting");
+			lc_reboot("link check: no IP for 5 min, rebooting", WLR_NO_IP);
 		return;
 	}
 	if (!g_up || !g_gw) return;
 	if (g_last_ping && ms - g_last_ping < (g_refused ? REFUSED_MS : PING_MS)) return;
-	if (g_pending) g_miss++;              /* last round never came back */
+	if (g_pending) {                      /* last round never came back */
+		g_pending = 0;
+		g_miss++;
+		wifilog_ping(0, 0);
+		wifilog_ev(WL_PING_LOST, 0, 0, g_miss);
+	}
 	if (g_armed && g_miss >= MISS_LIMIT)
-		lc_reboot("link check: gateway gone, rebooting");
+		lc_reboot("link check: gateway gone, rebooting", WLR_GATEWAY);
 	g_last_ping = ms ? ms : 1;
 	g_pending = 1;
 	if (m2m_ping_req(g_gw, 64, ping_cb) != SOCK_ERR_NO_ERROR) {
 		g_pending = 0;
+		wifilog_ev(WL_REFUSED, 0, 0, 0);
 		if (++g_refused >= REFUSED_LIMIT)
-			lc_reboot("link check: Wi-Fi chip refuses commands, rebooting");
+			lc_reboot("link check: Wi-Fi chip refuses commands, rebooting", WLR_REFUSED);
 	} else {
 		g_refused = 0;
 	}

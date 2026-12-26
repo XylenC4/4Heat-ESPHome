@@ -36,6 +36,7 @@ extern int8_t    g_ap_rssi;
 extern uint8_t   g_ap_dns;         /* its DNS server answered */
 
 void join_start(const char *ssid, const char *psk, uint8_t sec);
+extern uint8_t g_join_err;             /* chip's error code, set before join_link_down() */
 const char *join_ssid(void);
 void join_tick(uint32_t ms);
 /* events from the Wi-Fi driver */

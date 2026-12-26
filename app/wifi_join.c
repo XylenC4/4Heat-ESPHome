@@ -3,6 +3,7 @@
 #include "driver/include/m2m_wifi.h"
 #include "wifi_join.h"
 #include "netlist.h"
+#include "wifilog.h"
 #include "nvm.h"
 #include "flash_map.h"
 #include "dbg.h"
@@ -24,6 +25,7 @@ uint8_t   g_ap_count;
 uint8_t   g_ap_mac[6];
 int8_t    g_ap_rssi;
 uint8_t   g_ap_dns;
+uint8_t   g_join_err;
 
 static const char *s_ssid, *s_psk;
 static uint8_t  s_sec, s_st;
@@ -175,6 +177,7 @@ static void up(void)
 	dns_close();
 	s_st = J_UP;
 	s_pin_fail = 0;
+	wifilog_ev(WL_UP, g_ap_mac, s_got_mac ? g_ap_rssi : 0, g_ap_dns);
 	mb_log(g_ap_dns ? "wifi: connected, DNS answers" : "wifi: connected, no DNS answer");
 	net_up(s_ip, s_gw);
 }
@@ -194,6 +197,7 @@ static void check(int timeout)
 	int more, i;
 	if (!s_got_mac && !timeout) return;
 	if (s_got_mac && only_pin() && memcmp(g_ap_mac, s_pin, 6)) {   /* same channel, other AP */
+		wifilog_ev(WL_OTHER_AP, g_ap_mac, 0, 0);
 		g_ap[s_i].res = AP_NO_JOIN;
 		leave();
 		return;
@@ -201,6 +205,7 @@ static void check(int timeout)
 	if (g_ap_dns) { mark(AP_OK); up(); return; }
 	if (!timeout && !s_relax) return;
 	mark(AP_NO_DNS);
+	wifilog_ev(WL_NO_DNS, s_got_mac ? g_ap_mac : g_ap[s_i].mac, 0, 0);
 	if (s_fallback < 0) s_fallback = (int8_t)s_i;
 	for (more = 0, i = s_i + 1; i < g_ap_count; i++) more |= !only_pin();
 	if (s_relax || (!more && s_fallback == (int8_t)s_i)) up();     /* nothing better to try */
@@ -244,7 +249,8 @@ void join_scan_done(void)
 		go(J_SCAN, T_SCAN);
 		return;
 	}
-	if (!g_ap_count) {                     /* hidden or missed: let the chip look */
+	if (!g_ap_count) {
+		wifilog_ev(WL_NO_AP, 0, 0, 0);     /* hidden or missed: let the chip look */
 		memset(&g_ap[0], 0, sizeof(g_ap[0]));
 		g_ap_count = 1;
 	}
@@ -256,6 +262,7 @@ void join_link_down(void)
 {
 	switch (s_st) {
 	case J_UP:                             /* connection lost: start over */
+		wifilog_ev(WL_DOWN, 0, 0, g_join_err);
 		net_down();
 		s_since = s_now;
 		scan();
@@ -263,6 +270,7 @@ void join_link_down(void)
 	case J_JOIN: case J_CHECK:
 		dns_close();
 		g_ap[s_i].res = AP_NO_JOIN;
+		wifilog_ev(WL_NO_JOIN, g_ap[s_i].mac, 0, g_join_err);
 		next_ap();
 		break;
 	case J_LEAVE:
@@ -318,6 +326,7 @@ void join_tick(uint32_t ms)
 	if (ms - s_since >= JOIN_REBOOT_MS) {
 		s_since = ms;
 		mb_log("wifi: no connection for 5 min, rebooting");
+		wifilog_ev(WL_REBOOT, 0, 0, WLR_NO_CONN);
 		reboot();
 		return;
 	}
@@ -325,7 +334,11 @@ void join_tick(uint32_t ms)
 	if ((int32_t)(ms - s_deadline) < 0) return;
 	switch (s_st) {
 	case J_SCAN:  join_scan_done(); break;
-	case J_JOIN:  g_ap[s_i].res = AP_NO_JOIN; leave(); break;
+	case J_JOIN:
+		g_ap[s_i].res = AP_NO_JOIN;
+		wifilog_ev(WL_NO_IP, g_ap[s_i].mac, 0, 0);
+		leave();
+		break;
 	case J_CHECK: check(1); break;
 	case J_LEAVE: next_ap(); break;
 	case J_PAUSE: scan(); break;

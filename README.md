@@ -22,6 +22,10 @@ local, cloud-free setup experience, over-the-air updates, and a native
     rounds, all are tried again.
   - `/wifi` also shows every other network found before the last connect (2.4 GHz only).
   - No connection within 5 min: reboot, which also resets the Wi-Fi chip.
+- **Wi-Fi log** (`app/wifilog.c`) on `/wifi`, as text on `GET /wifilog.txt`:
+  drops, failed joins, lost router pings and restarts with their reason, and
+  for the last 6 h, every 2 min, the signal, router pings, and web requests
+  received and answered. Kept in RAM: it survives restarts, not a power cut.
 - **Web firmware update** (`/update`) — upload an app image; it is CRC-verified,
   staged, and applied by a small resident bootloader. Power-fail safe (an
   interrupted upload is never applied). Files that are not an app image linked

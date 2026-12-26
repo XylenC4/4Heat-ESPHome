@@ -15,6 +15,7 @@
 #include "otapw.h"
 #include "scanlog.h"
 #include "wifi_join.h"
+#include "wifilog.h"
 #include "dpinfo.h"
 
 extern void reboot(void);
@@ -40,7 +41,8 @@ typedef struct {
 	const char *deny;          /* mode 2: the response */
 	uint16_t blen;
 	int      txtotal, txsent;  /* chunked response send */
-	int32_t  list;             /* /datapoints.txt: next entry to send, -1 = none */
+	int32_t  list;             /* /datapoints.txt, /wifilog.txt: next entry to send, -1 = none */
+	uint8_t  wlog;             /* list is the Wi-Fi log */
 	uint32_t ota_total;
 	uint32_t ota_written;
 	uint32_t last;             /* ms of the last socket event (stale-slot reaper) */
@@ -69,7 +71,7 @@ static uint32_t gNow;           /* ms, updated by portal_tick() */
 
 /* ---------- small helpers ---------- */
 static cli_t *cli_find(SOCKET s){ int i; for(i=0;i<NCLI;i++) if(gCli[i].used&&gCli[i].s==s) return &gCli[i]; return 0; }
-static cli_t *cli_alloc(SOCKET s){ int i; for(i=0;i<NCLI;i++) if(!gCli[i].used){ gCli[i].used=1;gCli[i].list=-1;gCli[i].s=s;gCli[i].session=sock_session(s);gCli[i].blen=0;gCli[i].sending=0;gCli[i].reboot_after=0;gCli[i].rescan_after=0;gCli[i].mode=0;gCli[i].txtotal=0;gCli[i].txsent=0;gCli[i].ota_total=0;gCli[i].ota_written=0;gCli[i].last=gNow; return &gCli[i];} return 0; }
+static cli_t *cli_alloc(SOCKET s){ int i; for(i=0;i<NCLI;i++) if(!gCli[i].used){ gCli[i].used=1;gCli[i].list=-1;gCli[i].wlog=0;gCli[i].s=s;gCli[i].session=sock_session(s);gCli[i].blen=0;gCli[i].sending=0;gCli[i].reboot_after=0;gCli[i].rescan_after=0;gCli[i].mode=0;gCli[i].txtotal=0;gCli[i].txsent=0;gCli[i].ota_total=0;gCli[i].ota_written=0;gCli[i].last=gNow; return &gCli[i];} return 0; }
 
 void portal_forget_sock(int8_t sock){ int i; for(i=0;i<NCLI;i++) if(gCli[i].used&&gCli[i].s==sock) gCli[i].used=0; }
 
@@ -397,6 +399,7 @@ static int list_fill(cli_t *c)
 	char *b = c->buf;
 	int max = sizeof(c->buf), n = 0;
 	uint32_t cnt = scanlog_count();
+	if (c->wlog) return wifilog_fill(b, max, &c->list);
 	if (c->list == 0) {
 		n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nConnection:close\r\n\r\n#");
 		n=iapp(b,n,max,g_link_state==LINK_SCAN); b[n++]=';';
@@ -515,7 +518,7 @@ static int page_netlist(char *b, int max)
 	n=sapp(b,n,max,"<style>table{width:100%;font-size:14px}td{padding:3px;border-bottom:1px solid #ddd}td input{width:auto}</style>"
 	               "<h2>Wi-Fi</h2><p id=i></p><table id=t></table>"
 	               "<input type=password id=p placeholder='Upload password'><button onclick=v()>Save &amp; restart</button><p id=s></p>"
-	               "<p><a href='/'>&larr; Back</a></p><script>var $=x=>document.getElementById(x),C;"
+	               "<div id=l></div><p><a href='/'>&larr; Back</a></p><script src=/wifilog.js defer></script><script>var $=x=>document.getElementById(x),C;"
 	               "function w(k,a){var o=$('t').insertRow(),c=o.insertCell();if(k){var r=document.createElement('input');r.type='radio';r.name='a';r.value=k;r.checked=k==C[3];c.append(r)}"
 	               "a.forEach(x=>o.insertCell().textContent=x)}"
 	               "function v(){var a=document.querySelector('[name=a]:checked');if(a)fetch('/wifi-ap',{method:'POST',headers:{'X-OTA-Password':$('p').value,'X-AP':a.value}}).then(r=>r.text()).then(x=>$('s').textContent=x)}"
@@ -526,6 +529,23 @@ static int page_netlist(char *b, int max)
 	               "Object.keys(g).sort((a,b)=>(b==m)-(a==m)).forEach(s=>{var q=g[s],u=s==m;"
 	               "if(u||q[1])w(u&&'auto',[s+' - Automatic',q.length+' APs',q[0]?q[0][2]+' dBm':'']);"
 	               "q.forEach(r=>w(u&&r[0],[s,r[0]+' ch '+r[1],r[2]+' dBm']))})})</script>");
+	return n;
+}
+
+/* fills <div id=l> of /wifi with the log */
+static int page_wifilog_js(char *b, int max)
+{
+	int n=0;
+	n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/javascript;charset=utf-8\r\nConnection:close\r\n\r\n");
+	n=sapp(b,n,max,"(()=>{var L=document.getElementById('l'),N=0,D=a=>new Date(Date.now()-a*1e3).toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'});"
+	               "function T(h,R,z){var e=document.createElement('h3'),t=document.createElement('table'),m;e.textContent=h;L.append(e,t);"
+	               "R.slice(0,z).forEach(r=>{var o=t.insertRow();r.forEach(x=>o.insertCell().textContent=x)});"
+	               "if(R.length>z){m=document.createElement('p');m.innerHTML='<a href=/wifilog.txt>All '+(R.length)+' entries</a>';L.append(m)}}"
+	               "function go(){fetch('/wifilog.txt').then(r=>r.text()).then(x=>{var l=x.trim().split('\\n').map(y=>y.split(';'));L.textContent='';"
+	               "T('Wi-Fi log',l.filter(r=>r[0]=='E').map(r=>[D(r[1]),r.slice(2).join(';')]),20);"
+	               "T('Connection, every 2 min',[['From','Signal (dBm)','Router pings','Web requests']].concat(l.filter(r=>r[0]=='S').map(r=>"
+	               "[D(r[1]),r[3]=='0'?'-':r[2]==r[3]?r[2]:r[2]+' to '+r[3],r[4]+' ok'+(r[5]>0?', '+r[5]+' lost':''),r[7]==r[8]?r[7]:r[7]+', '+r[8]+' answered'])),31)"
+	               "}).catch(e=>{if(N++<2)setTimeout(go,2e3);else L.textContent='Log failed: '+e.message})}go()})()");
 	return n;
 }
 
@@ -596,6 +616,11 @@ static void handle_request(cli_t *c)
 		n = set_ap(c, he);
 	} else if (!strncmp(c->buf, "GET /networks.txt", 17)) {
 		n = page_networks(c->buf, sizeof(c->buf));
+	} else if (!strncmp(c->buf, "GET /wifilog.txt", 16)) {
+		c->list = 0; c->wlog = 1;
+		n = list_fill(c);
+	} else if (!strncmp(c->buf, "GET /wifilog.js", 15)) {
+		n = page_wifilog_js(c->buf, sizeof(c->buf));
 	} else if (!gAp && !strncmp(c->buf, "GET /wifi", 9)) {
 		n = page_netlist(c->buf, sizeof(c->buf));
 	} else if (!strncmp(c->buf, "GET /update", 11)) {
@@ -679,6 +704,7 @@ void portal_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg)
 				portal_forget_sock(a->sock);
 				esphome_forget_sock(a->sock);
 				c=cli_alloc(a->sock);
+				wifilog_web(0);
 				if (c) recv(c->s, c->buf, sizeof(c->buf)-1, 20000);
 				else   close(a->sock);
 			}
@@ -755,8 +781,9 @@ void portal_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg)
 				break;
 			}
 			{ uint8_t rb = c->reboot_after, rs = c->rescan_after;
+			  if (!pvMsg || *(sint16 *)pvMsg >= 0) wifilog_web(1);
 			  close(c->s); cli_free(c);
-			  if (rb) { mb_log("reboot after action"); reboot(); }
+			  if (rb) { wifilog_ev(WL_REBOOT, 0, 0, WLR_USER); mb_log("reboot after action"); reboot(); }
 			  else if (rs) g_rescan = 1; }
 		} break;
 		default: break;

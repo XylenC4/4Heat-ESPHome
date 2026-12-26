@@ -40,6 +40,11 @@ SECTIONS
 
   .mailbox 0x20007C00 (NOLOAD) : { KEEP(*(.mailbox)) } > RAM
 
+  /* Wi-Fi log (wifilog.c): fixed place between .bss and the stack, not zeroed */
+  .wifilog 0x20005000 (NOLOAD) : { KEEP(*(.wifilog)) } > RAM
+  ASSERT(SIZEOF(.wifilog) <= 0xE00, "Wi-Fi log too big: the stack needs the rest")
+  ASSERT(__bss_end <= 0x20005000, ".bss runs into the Wi-Fi log")
+
   /* Survives a pin reset (not zeroed by startup, above the stack): used for
      double-reset detection. */
   .noinit 0x20007F00 (NOLOAD) : { KEEP(*(.noinit)) } > RAM

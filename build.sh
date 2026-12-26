@@ -36,6 +36,7 @@ SRCS="
  app/otapw.c
  app/linkcheck.c
  app/wifi_join.c
+ app/wifilog.c
  app/winc_socket.c
  $VEND/common/source/nm_common.c
  $VEND/driver/source/nmasic.c
