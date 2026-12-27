@@ -32,7 +32,7 @@ class HeatingChart extends HTMLElement {
   setConfig(c) {
     if (!Array.isArray(c.sensors) || !c.sensors.length) throw new Error('sensors missing');
     this._c = c; this._h = c.hours_to_show || 24;
-    this._s = [...c.sensors.map(x => ({ ...x, bin: false })), ...(c.outputs || []).map(x => ({ ...x, bin: true })), ...(c.references || []).map(x => ({ ...x, bin: false, ref: true }))].map((x, i) => ({ ...x, i, d: [], hide: false }));
+    this._s = [...c.sensors.map(x => ({ ...x, bin: false })), ...(c.outputs || []).map(x => ({ ...x, bin: true })), ...(c.references || []).map(x => ({ ...x, bin: false, ref: true }))].map((x, i) => ({ ...x, i, d: [], hide: !!x.hidden }));
     this._l = []; for (const s of this._s) { if (s.open) { s.o1 = { entity: s.open, d: [] }; s.c1 = { entity: s.close, d: [] }; this._l.push(s.o1, s.c1); } else this._l.push(s); }
     this._built = false; this._loaded = false; if (this._hass) this._start();
   }
@@ -83,7 +83,7 @@ class HeatingChart extends HTMLElement {
     this._plot = div('plot', card); this._plot.tabIndex = 0; this._plot.setAttribute('role', 'img'); this._plot.setAttribute('aria-label', this._c.title || 'Heating chart');
     this._svg = el('svg', {}, this._plot); this._tip = div('tip', this._plot); this._msg = div('msg', card); this._leg = div('legend', card);
     for (const s of this._s) {
-      const b = document.createElement('button'); b.setAttribute('aria-pressed', 'true'); b.title = text(this._hass, 'toggle');
+      const b = document.createElement('button'); b.setAttribute('aria-pressed', String(!s.hide)); b.title = text(this._hass, 'toggle');
       s.k = div('key' + (s.bin && !s.open ? ' bin' : ''), b); b.append(s.name + ' '); s.b = document.createElement('b'); b.append(s.b);
       b.onclick = () => { s.hide = !s.hide; b.setAttribute('aria-pressed', String(!s.hide)); this._draw(); }; this._leg.append(b);
     }

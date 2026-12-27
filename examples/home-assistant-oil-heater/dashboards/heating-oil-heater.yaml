@@ -98,37 +98,11 @@ views:
               line-height: 0.35
               white-space: nowrap
           - type: state-label
-            entity: sensor.4heat_esphome_t5_buffer_top
-            prefix: '5: '
-            style:
-              left: 55.83%
-              top: 21.60%
-              color: '#17266b'
-              background: rgba(255, 255, 255, 0.85)
-              border-radius: 6px
-              font-size: clamp(9px, 1.7vw, 24px)
-              font-weight: 700
-              line-height: 0.35
-              white-space: nowrap
-          - type: state-label
             entity: sensor.4heat_esphome_t3_buffer_middle
             prefix: '3: '
             style:
               left: 55.83%
-              top: 34.60%
-              color: '#17266b'
-              background: rgba(255, 255, 255, 0.85)
-              border-radius: 6px
-              font-size: clamp(9px, 1.7vw, 24px)
-              font-weight: 700
-              line-height: 0.35
-              white-space: nowrap
-          - type: state-label
-            entity: sensor.4heat_esphome_t2_buffer_bottom
-            prefix: '2: '
-            style:
-              left: 55.83%
-              top: 47.60%
+              top: 35.00%
               color: '#17266b'
               background: rgba(255, 255, 255, 0.85)
               border-radius: 6px
@@ -236,37 +210,11 @@ views:
               line-height: 0.35
               white-space: nowrap
           - type: state-label
-            entity: sensor.4heat_esphome_t5_buffer_top
-            prefix: '5: '
-            style:
-              left: 54.67%
-              top: 21.60%
-              color: '#17266b'
-              background: rgba(255, 255, 255, 0.85)
-              border-radius: 6px
-              font-size: clamp(11px, 1.25vw, 24px)
-              font-weight: 700
-              line-height: 0.35
-              white-space: nowrap
-          - type: state-label
             entity: sensor.4heat_esphome_t3_buffer_middle
             prefix: '3: '
             style:
               left: 54.67%
-              top: 34.60%
-              color: '#17266b'
-              background: rgba(255, 255, 255, 0.85)
-              border-radius: 6px
-              font-size: clamp(11px, 1.25vw, 24px)
-              font-weight: 700
-              line-height: 0.35
-              white-space: nowrap
-          - type: state-label
-            entity: sensor.4heat_esphome_t2_buffer_bottom
-            prefix: '2: '
-            style:
-              left: 54.67%
-              top: 47.60%
+              top: 35.00%
               color: '#17266b'
               background: rgba(255, 255, 255, 0.85)
               border-radius: 6px
@@ -374,37 +322,11 @@ views:
               line-height: 0.35
               white-space: nowrap
           - type: state-label
-            entity: sensor.4heat_esphome_t5_buffer_top
-            prefix: '5: '
-            style:
-              left: 53.50%
-              top: 21.60%
-              color: '#17266b'
-              background: rgba(255, 255, 255, 0.85)
-              border-radius: 6px
-              font-size: clamp(11px, 0.95vw, 24px)
-              font-weight: 700
-              line-height: 0.35
-              white-space: nowrap
-          - type: state-label
             entity: sensor.4heat_esphome_t3_buffer_middle
             prefix: '3: '
             style:
               left: 53.50%
-              top: 34.60%
-              color: '#17266b'
-              background: rgba(255, 255, 255, 0.85)
-              border-radius: 6px
-              font-size: clamp(11px, 0.95vw, 24px)
-              font-weight: 700
-              line-height: 0.35
-              white-space: nowrap
-          - type: state-label
-            entity: sensor.4heat_esphome_t2_buffer_bottom
-            prefix: '2: '
-            style:
-              left: 53.50%
-              top: 47.60%
+              top: 35.00%
               color: '#17266b'
               background: rgba(255, 255, 255, 0.85)
               border-radius: 6px
@@ -461,12 +383,14 @@ views:
           name: t:t1
         - entity: sensor.4heat_esphome_t2_buffer_bottom
           name: t:b2
+          hidden: true
         - entity: sensor.4heat_esphome_t3_buffer_middle
           name: t:b3
         - entity: sensor.4heat_esphome_t4_heating_flow
           name: t:t4
         - entity: sensor.4heat_esphome_t5_buffer_top
           name: t:b5
+          hidden: true
         outputs:
         - entity: binary_sensor.4heat_esphome_p6_heating_pump
           name: t:p6
