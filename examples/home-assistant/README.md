@@ -6,8 +6,7 @@ values; nothing on it writes to the controller.
 
 ![Preview](preview.png)
 
-*The chart in the preview shows simulated values, and the optional water flow
-(`references` in `heating.yaml`).*
+*The chart in the preview shows simulated values.*
 
 - **Diagram** with the temperatures at their sensors. The pump, pipes, mixer and
   burner symbol change color with the outputs. It exists for three window widths,
