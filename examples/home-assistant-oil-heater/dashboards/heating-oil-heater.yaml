@@ -1,0 +1,479 @@
+# Example dashboard: wood stove, heating tank and oil heater in front of the mixer, see README.md.
+# The diagram exists three times, for three window widths. "t:..." = text from the table in heating-chart.js.
+title: Heating
+views:
+- title: Heating
+  path: heating
+  icon: mdi:radiator
+  type: panel
+  cards:
+  - type: custom:heating-translate-card
+    card:
+      type: vertical-stack
+      cards:
+      - type: conditional
+        conditions:
+        - condition: screen
+          media_query: '(max-width: 767px)'
+        card:
+          type: picture-elements
+          image: /local/4heat-oil-heater/system6.svg
+          elements:
+          - type: image
+            entity: binary_sensor.4heat_esphome_p6_heating_pump
+            title: t:circuit
+            image: /local/4heat-oil-heater/none.svg
+            state_image:
+              'on': /local/4heat-oil-heater/pipes_on.svg
+              'off': /local/4heat-oil-heater/none.svg
+            tap_action:
+              action: none
+            style:
+              left: 69.58%
+              top: 56.00%
+              width: 60.83%
+          - type: image
+            entity: binary_sensor.4heat_esphome_p6_heating_pump
+            title: t:p6
+            image: /local/4heat-oil-heater/none.svg
+            state_image:
+              'on': /local/4heat-oil-heater/pump_on.svg
+              'off': /local/4heat-oil-heater/none.svg
+            tap_action:
+              action: more-info
+            style:
+              left: 82.08%
+              top: 43.00%
+              width: 9.17%
+          - type: image
+            entity: binary_sensor.4heat_esphome_p3_mixer_opens
+            title: t:p3
+            image: /local/4heat-oil-heater/none.svg
+            state_image:
+              'on': /local/4heat-oil-heater/valve_open.svg
+              'off': /local/4heat-oil-heater/none.svg
+            tap_action:
+              action: more-info
+            style:
+              left: 72.08%
+              top: 45.00%
+              width: 7.50%
+          - type: image
+            entity: binary_sensor.4heat_esphome_p4_mixer_closes
+            title: t:p4
+            image: /local/4heat-oil-heater/none.svg
+            state_image:
+              'on': /local/4heat-oil-heater/valve_close.svg
+              'off': /local/4heat-oil-heater/none.svg
+            tap_action:
+              action: more-info
+            style:
+              left: 72.08%
+              top: 45.00%
+              width: 7.50%
+          - type: image
+            entity: binary_sensor.4heat_esphome_p5_burner_request_unconfirmed
+            title: t:p5
+            image: /local/4heat-oil-heater/none.svg
+            state_image:
+              'on': /local/4heat-oil-heater/burner_on.svg
+              'off': /local/4heat-oil-heater/none.svg
+            tap_action:
+              action: more-info
+            style:
+              left: 56.25%
+              top: 67.00%
+              width: 7.50%
+          - type: state-label
+            entity: sensor.4heat_esphome_t1_outside
+            prefix: '1: '
+            style:
+              left: 14.58%
+              top: 12.40%
+              color: '#17266b'
+              background: rgba(255, 255, 255, 0.85)
+              border-radius: 6px
+              font-size: clamp(9px, 1.7vw, 24px)
+              font-weight: 700
+              line-height: 0.35
+              white-space: nowrap
+          - type: state-label
+            entity: sensor.4heat_esphome_t5_buffer_top
+            prefix: '5: '
+            style:
+              left: 55.83%
+              top: 21.60%
+              color: '#17266b'
+              background: rgba(255, 255, 255, 0.85)
+              border-radius: 6px
+              font-size: clamp(9px, 1.7vw, 24px)
+              font-weight: 700
+              line-height: 0.35
+              white-space: nowrap
+          - type: state-label
+            entity: sensor.4heat_esphome_t3_buffer_middle
+            prefix: '3: '
+            style:
+              left: 55.83%
+              top: 34.60%
+              color: '#17266b'
+              background: rgba(255, 255, 255, 0.85)
+              border-radius: 6px
+              font-size: clamp(9px, 1.7vw, 24px)
+              font-weight: 700
+              line-height: 0.35
+              white-space: nowrap
+          - type: state-label
+            entity: sensor.4heat_esphome_t2_buffer_bottom
+            prefix: '2: '
+            style:
+              left: 55.83%
+              top: 47.60%
+              color: '#17266b'
+              background: rgba(255, 255, 255, 0.85)
+              border-radius: 6px
+              font-size: clamp(9px, 1.7vw, 24px)
+              font-weight: 700
+              line-height: 0.35
+              white-space: nowrap
+          - type: state-label
+            entity: sensor.4heat_esphome_t4_heating_flow
+            prefix: '4: '
+            style:
+              left: 87.08%
+              top: 29.00%
+              color: '#17266b'
+              background: rgba(255, 255, 255, 0.85)
+              border-radius: 6px
+              font-size: clamp(9px, 1.7vw, 24px)
+              font-weight: 700
+              line-height: 0.35
+              white-space: nowrap
+      - type: conditional
+        conditions:
+        - condition: screen
+          media_query: '(min-width: 768px) and (max-width: 1279px)'
+        card:
+          type: picture-elements
+          image: /local/4heat-oil-heater/system6_m.svg
+          elements:
+          - type: image
+            entity: binary_sensor.4heat_esphome_p6_heating_pump
+            title: t:circuit
+            image: /local/4heat-oil-heater/none.svg
+            state_image:
+              'on': /local/4heat-oil-heater/pipes_on.svg
+              'off': /local/4heat-oil-heater/none.svg
+            tap_action:
+              action: none
+            style:
+              left: 65.67%
+              top: 56.00%
+              width: 48.67%
+          - type: image
+            entity: binary_sensor.4heat_esphome_p6_heating_pump
+            title: t:p6
+            image: /local/4heat-oil-heater/none.svg
+            state_image:
+              'on': /local/4heat-oil-heater/pump_on.svg
+              'off': /local/4heat-oil-heater/none.svg
+            tap_action:
+              action: more-info
+            style:
+              left: 75.67%
+              top: 43.00%
+              width: 7.33%
+          - type: image
+            entity: binary_sensor.4heat_esphome_p3_mixer_opens
+            title: t:p3
+            image: /local/4heat-oil-heater/none.svg
+            state_image:
+              'on': /local/4heat-oil-heater/valve_open.svg
+              'off': /local/4heat-oil-heater/none.svg
+            tap_action:
+              action: more-info
+            style:
+              left: 67.67%
+              top: 45.00%
+              width: 6.00%
+          - type: image
+            entity: binary_sensor.4heat_esphome_p4_mixer_closes
+            title: t:p4
+            image: /local/4heat-oil-heater/none.svg
+            state_image:
+              'on': /local/4heat-oil-heater/valve_close.svg
+              'off': /local/4heat-oil-heater/none.svg
+            tap_action:
+              action: more-info
+            style:
+              left: 67.67%
+              top: 45.00%
+              width: 6.00%
+          - type: image
+            entity: binary_sensor.4heat_esphome_p5_burner_request_unconfirmed
+            title: t:p5
+            image: /local/4heat-oil-heater/none.svg
+            state_image:
+              'on': /local/4heat-oil-heater/burner_on.svg
+              'off': /local/4heat-oil-heater/none.svg
+            tap_action:
+              action: more-info
+            style:
+              left: 55.00%
+              top: 67.00%
+              width: 6.00%
+          - type: state-label
+            entity: sensor.4heat_esphome_t1_outside
+            prefix: '1: '
+            style:
+              left: 21.67%
+              top: 12.40%
+              color: '#17266b'
+              background: rgba(255, 255, 255, 0.85)
+              border-radius: 6px
+              font-size: clamp(11px, 1.25vw, 24px)
+              font-weight: 700
+              line-height: 0.35
+              white-space: nowrap
+          - type: state-label
+            entity: sensor.4heat_esphome_t5_buffer_top
+            prefix: '5: '
+            style:
+              left: 54.67%
+              top: 21.60%
+              color: '#17266b'
+              background: rgba(255, 255, 255, 0.85)
+              border-radius: 6px
+              font-size: clamp(11px, 1.25vw, 24px)
+              font-weight: 700
+              line-height: 0.35
+              white-space: nowrap
+          - type: state-label
+            entity: sensor.4heat_esphome_t3_buffer_middle
+            prefix: '3: '
+            style:
+              left: 54.67%
+              top: 34.60%
+              color: '#17266b'
+              background: rgba(255, 255, 255, 0.85)
+              border-radius: 6px
+              font-size: clamp(11px, 1.25vw, 24px)
+              font-weight: 700
+              line-height: 0.35
+              white-space: nowrap
+          - type: state-label
+            entity: sensor.4heat_esphome_t2_buffer_bottom
+            prefix: '2: '
+            style:
+              left: 54.67%
+              top: 47.60%
+              color: '#17266b'
+              background: rgba(255, 255, 255, 0.85)
+              border-radius: 6px
+              font-size: clamp(11px, 1.25vw, 24px)
+              font-weight: 700
+              line-height: 0.35
+              white-space: nowrap
+          - type: state-label
+            entity: sensor.4heat_esphome_t4_heating_flow
+            prefix: '4: '
+            style:
+              left: 79.67%
+              top: 29.00%
+              color: '#17266b'
+              background: rgba(255, 255, 255, 0.85)
+              border-radius: 6px
+              font-size: clamp(11px, 1.25vw, 24px)
+              font-weight: 700
+              line-height: 0.35
+              white-space: nowrap
+      - type: conditional
+        conditions:
+        - condition: screen
+          media_query: '(min-width: 1280px)'
+        card:
+          type: picture-elements
+          image: /local/4heat-oil-heater/system6_w.svg
+          elements:
+          - type: image
+            entity: binary_sensor.4heat_esphome_p6_heating_pump
+            title: t:circuit
+            image: /local/4heat-oil-heater/none.svg
+            state_image:
+              'on': /local/4heat-oil-heater/pipes_on.svg
+              'off': /local/4heat-oil-heater/none.svg
+            tap_action:
+              action: none
+            style:
+              left: 61.75%
+              top: 56.00%
+              width: 36.50%
+          - type: image
+            entity: binary_sensor.4heat_esphome_p6_heating_pump
+            title: t:p6
+            image: /local/4heat-oil-heater/none.svg
+            state_image:
+              'on': /local/4heat-oil-heater/pump_on.svg
+              'off': /local/4heat-oil-heater/none.svg
+            tap_action:
+              action: more-info
+            style:
+              left: 69.25%
+              top: 43.00%
+              width: 5.50%
+          - type: image
+            entity: binary_sensor.4heat_esphome_p3_mixer_opens
+            title: t:p3
+            image: /local/4heat-oil-heater/none.svg
+            state_image:
+              'on': /local/4heat-oil-heater/valve_open.svg
+              'off': /local/4heat-oil-heater/none.svg
+            tap_action:
+              action: more-info
+            style:
+              left: 63.25%
+              top: 45.00%
+              width: 4.50%
+          - type: image
+            entity: binary_sensor.4heat_esphome_p4_mixer_closes
+            title: t:p4
+            image: /local/4heat-oil-heater/none.svg
+            state_image:
+              'on': /local/4heat-oil-heater/valve_close.svg
+              'off': /local/4heat-oil-heater/none.svg
+            tap_action:
+              action: more-info
+            style:
+              left: 63.25%
+              top: 45.00%
+              width: 4.50%
+          - type: image
+            entity: binary_sensor.4heat_esphome_p5_burner_request_unconfirmed
+            title: t:p5
+            image: /local/4heat-oil-heater/none.svg
+            state_image:
+              'on': /local/4heat-oil-heater/burner_on.svg
+              'off': /local/4heat-oil-heater/none.svg
+            tap_action:
+              action: more-info
+            style:
+              left: 53.75%
+              top: 67.00%
+              width: 4.50%
+          - type: state-label
+            entity: sensor.4heat_esphome_t1_outside
+            prefix: '1: '
+            style:
+              left: 28.75%
+              top: 12.40%
+              color: '#17266b'
+              background: rgba(255, 255, 255, 0.85)
+              border-radius: 6px
+              font-size: clamp(11px, 0.95vw, 24px)
+              font-weight: 700
+              line-height: 0.35
+              white-space: nowrap
+          - type: state-label
+            entity: sensor.4heat_esphome_t5_buffer_top
+            prefix: '5: '
+            style:
+              left: 53.50%
+              top: 21.60%
+              color: '#17266b'
+              background: rgba(255, 255, 255, 0.85)
+              border-radius: 6px
+              font-size: clamp(11px, 0.95vw, 24px)
+              font-weight: 700
+              line-height: 0.35
+              white-space: nowrap
+          - type: state-label
+            entity: sensor.4heat_esphome_t3_buffer_middle
+            prefix: '3: '
+            style:
+              left: 53.50%
+              top: 34.60%
+              color: '#17266b'
+              background: rgba(255, 255, 255, 0.85)
+              border-radius: 6px
+              font-size: clamp(11px, 0.95vw, 24px)
+              font-weight: 700
+              line-height: 0.35
+              white-space: nowrap
+          - type: state-label
+            entity: sensor.4heat_esphome_t2_buffer_bottom
+            prefix: '2: '
+            style:
+              left: 53.50%
+              top: 47.60%
+              color: '#17266b'
+              background: rgba(255, 255, 255, 0.85)
+              border-radius: 6px
+              font-size: clamp(11px, 0.95vw, 24px)
+              font-weight: 700
+              line-height: 0.35
+              white-space: nowrap
+          - type: state-label
+            entity: sensor.4heat_esphome_t4_heating_flow
+            prefix: '4: '
+            style:
+              left: 72.25%
+              top: 29.00%
+              color: '#17266b'
+              background: rgba(255, 255, 255, 0.85)
+              border-radius: 6px
+              font-size: clamp(11px, 0.95vw, 24px)
+              font-weight: 700
+              line-height: 0.35
+              white-space: nowrap
+      - type: grid
+        columns: 4
+        square: false
+        cards:
+        - type: tile
+          entity: binary_sensor.4heat_esphome_p6_heating_pump
+          name: t:pump
+          icon: mdi:pump
+          color: green
+          vertical: true
+        - type: tile
+          entity: binary_sensor.4heat_esphome_p3_mixer_opens
+          name: t:opens
+          icon: mdi:valve-open
+          color: red
+          vertical: true
+        - type: tile
+          entity: binary_sensor.4heat_esphome_p4_mixer_closes
+          name: t:closes
+          icon: mdi:valve-closed
+          color: blue
+          vertical: true
+        - type: tile
+          entity: binary_sensor.4heat_esphome_p5_burner_request_unconfirmed
+          name: t:burner
+          icon: mdi:fire
+          color: orange
+          vertical: true
+      - type: custom:heating-chart-card
+        title: t:title
+        hours_to_show: 24
+        sensors:
+        - entity: sensor.4heat_esphome_t1_outside
+          name: t:t1
+        - entity: sensor.4heat_esphome_t2_buffer_bottom
+          name: t:b2
+        - entity: sensor.4heat_esphome_t3_buffer_middle
+          name: t:b3
+        - entity: sensor.4heat_esphome_t4_heating_flow
+          name: t:t4
+        - entity: sensor.4heat_esphome_t5_buffer_top
+          name: t:b5
+        outputs:
+        - entity: binary_sensor.4heat_esphome_p6_heating_pump
+          name: t:p6
+        - entity: binary_sensor.4heat_esphome_p5_burner_request_unconfirmed
+          name: t:p5
+        - name: t:mixer
+          open: binary_sensor.4heat_esphome_p3_mixer_opens
+          close: binary_sensor.4heat_esphome_p4_mixer_closes
+          pulse_seconds: 4
+          travel_seconds: 120
