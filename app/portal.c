@@ -29,6 +29,7 @@ extern void app_save_creds(const char *ssid, const char *psk, uint8_t sec);
 extern void ota_begin(uint32_t total);
 extern void ota_feed(const uint8_t *data, uint32_t n);
 extern int  ota_finalize(void);
+extern const char *ota_slots(void);
 extern const char *ota_http_page(void);
 
 #define NCLI 3
@@ -164,7 +165,7 @@ static const char *ota_refusal(const cli_t *c, int he){
 /* whole OTA body received: check + stage it, tell the client */
 static void ota_reply(cli_t *c){
 	static const char OK[]="HTTP/1.0 200 OK\r\nConnection:close\r\n\r\nOTA OK, rebooting. Reconnect in ~15 s.";
-	static const char BAD[]="HTTP/1.0 400 Bad Request\r\nConnection:close\r\n\r\nRejected: not an app image for this module (build with ./build.sh)";
+	static const char BAD[]="HTTP/1.0 400 Bad Request\r\nConnection:close\r\n\r\nRejected: file damaged, or not an app image for this module (build with ./build.sh)";
 	int n;
 	if (c->mode == 2) {
 		n = resp_put(c->buf, sizeof(c->buf), c->deny); c->sending=1; c->txat=gNow;
@@ -444,7 +445,7 @@ static int page_stove_txt(char *b, int max)
 	n=sapp(b,n,max," wr_ok=");   n=iapp(b,n,max,(int)g_link_writes_ok);
 	n=sapp(b,n,max," wr_fail="); n=iapp(b,n,max,(int)g_link_writes_failed);
 	n=sapp(b,n,max," ha="); n=iapp(b,n,max,esphome_clients());
-	n=sapp(b,n,max," readonly="); n=iapp(b,n,max,stove_link_readonly());
+	n=sapp(b,n,max," readonly="); n=iapp(b,n,max,stove_link_readonly()); n=sapp(b,n,max,ota_slots());
 	for (i=0;i<BOARD_INFOS;i++) { n=sapp(b,n,max," "); n=sapp(b,n,max,k_infos[i]); n=sapp(b,n,max,"="); n=info_app(b,n,max,i); }
 	n=sapp(b,n,max,"\n");
 	for (i=0; i<(int)g_dp_count && n < max-24; i++) {

@@ -27,10 +27,18 @@ local, cloud-free setup experience, over-the-air updates, and a native
   drops, failed joins, lost router pings and restarts with their reason, and
   for the last 6 h, every 2 min, the signal, router pings, and web requests
   received and answered. Kept in RAM: it survives restarts, not a power cut.
-- **Web firmware update** (`/update`) — upload an app image; it is CRC-verified,
-  staged, and applied by a small resident bootloader. Power-fail safe (an
-  interrupted upload is never applied). Files that are not an app image linked
-  for `0x02000` are rejected.
+- **Web firmware update** (`/update`) — two firmware slots, BOOT0 and BOOT1: an upload is written to
+  the one that is not running, checked there against the SHA-256 in the file, and
+  started. The running firmware is not touched until then, so an interrupted, damaged
+  or wrong file changes nothing.
+  - The previous version is kept. **Press reset 5 times**, each within 10 s of the last,
+    to go back to it (and again to return). A new version that hangs 3 times before it
+    has run for a minute is replaced by the previous one by itself.
+    Whenever the other slot starts, also after an upload, **all three LEDs blink fast
+    for 10 s**, then the firmware starts. (Going back
+    with the button was tested on the module, going back after hangs only in an emulator.)
+  - `GET /stove.txt` shows which one runs (`boot=0` or `boot=1`), whether there is a version to go back to,
+    and `trial=1` during the first minute of a new one.
   - Uploads and writes need a **password**. The default is `4Heat`; set your own on
     `/update` (8-32 characters, no spaces). Entering `4Heat` as the new password goes
     back to the default. While it is the default, the start page and `/update` show a
@@ -38,7 +46,7 @@ local, cloud-free setup experience, over-the-air updates, and a native
     hotspot's *Firmware update* page.
   - One upload at a time; a second one gets HTTP 409. An upload that goes
     silent is dropped after 20 s.
-  - From a shell: `curl -m 20 -H 'X-OTA-Password: ...' --data-binary @build/fw.bin http://<ip>/ota`
+  - From a shell: `curl -m 40 -H 'X-OTA-Password: ...' --data-binary @build/fw.bin http://<ip>/ota`
 - **Double-press reset** to force the setup portal back up.
 - **Watchdog** (~8 s) — the module resets and recovers by itself if it ever hangs.
 - **Link check** — the module pings its gateway every 30 s and reboots itself
@@ -172,7 +180,7 @@ local, cloud-free setup experience, over-the-air updates, and a native
   accepted; anything else is refused and the control snaps back.
 - **Status page** shows the link state, the controller's product code, version,
   revision, firmware code and date (`?` = not answered), whether Home Assistant is connected, and
-  has a *Rediscover stove datapoints* button; `/datapoints` lists all endpoints and fills its table as the data arrive, also while a discovery is running (kept in flash, also over a firmware upload as long as both fit in the staging area; otherwise they are discovered again by themselves), `GET /datapoints.txt` and `GET /changes.txt` the same as text (the page itself loads `/datapoints.txt?short`, where ranges like `*J30256-30999` stand for IDs that only repeat others); `GET /stove.txt` lists the link state
+  has a *Rediscover stove datapoints* button; `/datapoints` lists all endpoints and fills its table as the data arrive, also while a discovery is running (kept in flash, also over a firmware upload), `GET /datapoints.txt` and `GET /changes.txt` the same as text (the page itself loads `/datapoints.txt?short`, where ranges like `*J30256-30999` stand for IDs that only repeat others); `GET /stove.txt` lists the link state
   (incl. confirmed/failed writes and `ha=` connected API clients) and every raw value.
 - **Status LEDs** (all three on the module):
 
@@ -204,7 +212,7 @@ An example dashboard for a Clima600 (diagram, output states, chart) is in
 
 ```
 app/    application (setup portal, web OTA, ESPHome API, stove serial link, flash/NVM, WINC bring-up)
-boot/   minimal bootloader: validates the app, applies a staged OTA, jumps to it
+boot/   small bootloader: starts BOOT0 or BOOT1, goes back to the previous version
 tools/  SWD flashing helpers (ESP32 + MicroPython as a bit-banged SWD programmer)
 ```
 
@@ -215,7 +223,7 @@ Requires `arm-none-eabi-gcc`.
 ```sh
 tools/fetch_driver.sh          # fetch the ATWINC host driver (Arduino WiFi101) into vendor/
 ./build_boot.sh                # -> images/boot.bin   (bootloader @ 0x00000)
-./build.sh                     # -> build/fw.bin      (application @ 0x02000)
+./build.sh                     # -> build/fw.bin      (application for both slots, needs python3)
 ```
 
 ## Flash (SWD)
@@ -223,6 +231,17 @@ tools/fetch_driver.sh          # fetch the ATWINC host driver (Arduino WiFi101) 
 Any SWD programmer works. The included `tools/` use an ESP32 running MicroPython
 as a bit-banged SWD host (see `tools/samd_flash.py`): write `boot.bin` at
 `0x00000` and the app at `0x02000`.
+
+If the module last ran from BOOT1, it keeps doing so: after writing the app over SWD
+also erase `0x3EA00`-`0x3EBFF` (the slot record), then BOOT0 starts.
+
+**Updating from 1.10.4 or older:** the two slots need the new bootloader, which can only
+be written over SWD. It does not touch the app or the settings.
+- With the old bootloader, uploads work as before (staged, then copied), but there is no
+  way back to the previous version, and a file over 80896 bytes overwrites the stored
+  list of endpoints, which is then discovered again.
+- App files from before 1.12.0 can still be uploaded. They only run in BOOT0; if that
+  one is running, the bootloader copies them there and no previous version is kept.
 
 ### Debug header (P2)
 
@@ -493,13 +512,15 @@ the ESP32, see above). `build/fw.elf` must match the firmware on the module.
 | Address   | Region                      |
 |-----------|-----------------------------|
 | `0x00000` | bootloader (8 KB)           |
-| `0x02000` | application                 |
-| `0x1E000` | names given to endpoints    |
-| `0x20000` | OTA staging (from the start) and the list of the last discovery (from the end) |
+| `0x02000` | BOOT0: firmware (95 KB)     |
+| `0x19C00` | names given to endpoints (8 KB) |
+| `0x1BC00` | BOOT1: firmware (95 KB)     |
+| `0x33800` | list of the last discovery (42 KB) |
 | `0x3E000` | config (Wi-Fi credentials)  |
 | `0x3E400` | remembered stove datapoints |
 | `0x3E800` | firmware upload password    |
 | `0x3E900` | fixed Wi-Fi access point    |
+| `0x3EA00` | slot record: which one starts (two rows) |
 | `0x3EC00` | LED brightness              |
 | `0x3F000` | reserved (EEPROM emulation area set in the NVM user row; not erasable by the app) |
 

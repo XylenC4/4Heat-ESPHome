@@ -232,6 +232,8 @@ static void wifi_cb(uint8 u8MsgType, void *pvMsg)
 	}
 }
 
+extern void ota_tick(uint32_t ms);
+
 int main(void)
 {
 	tstrWifiInitParam param;
@@ -245,6 +247,7 @@ int main(void)
 	nvm_init();
 	scanlog_init();           /* list of the last discovery */
 	ep_init();                /* their repeats and change log */
+	dpname_move();
 	dpname_init();
 	stove_init();             /* remembered stove datapoints -> entities at boot */
 	led_init();               /* board LEDs off */
@@ -298,6 +301,7 @@ int main(void)
 		stove_link_tick(g_ms);
 		esphome_tick(g_ms);
 		portal_tick(g_ms);
+		ota_tick(g_ms);
 		led_tick(g_ms);
 		wifilog_tick(g_ms, !gApMode && MB.state == 5);
 		if (!gApMode) { join_tick(g_ms); link_check_tick(g_ms); }

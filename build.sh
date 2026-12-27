@@ -1,14 +1,10 @@
 #!/usr/bin/env bash
-# Build the custom SAMW25 firmware (flash-resident, app @0x2000, after the bootloader).
+# Build the custom SAMW25 firmware (app @0x2000 after the bootloader, or in the second slot).
 set -e
 cd "$(dirname "$0")"
 VEND=vendor/WiFi101/src
 OUT=build
-ORIGIN=${1:-0x00002000}          # flash run/link address
 rm -rf "$OUT"; mkdir -p "$OUT"
-
-# Generate linker script with the requested FLASH origin.
-sed "s/@ORIGIN@/$ORIGIN/" app/flash.ld.in > "$OUT/link.ld"
 
 CC=arm-none-eabi-gcc
 CFLAGS="-mcpu=cortex-m0plus -mthumb -Os -g -ffreestanding -fno-common \
@@ -32,6 +28,8 @@ SRCS="
  app/led.c
  app/dpinfo.c
  app/ota.c
+ app/slot.c
+ app/sha256.c
  app/scanlog.c
  app/endpoints.c
  app/dpname.c
@@ -57,11 +55,18 @@ for s in $SRCS; do
   OBJS="$OBJS $o"
 done
 
-$CC $CFLAGS -nostartfiles -Wl,--gc-sections -Wl,--allow-multiple-definition \
-  -Wl,-Map,"$OUT/fw.map" -T "$OUT/link.ld" $OBJS -o "$OUT/fw.elf"
+# The same objects linked for both slots; mkota.py packs BOOT0's image and the differences.
+link() {   # address, name
+  sed "s/@ORIGIN@/$1/" app/flash.ld.in > "$OUT/$2.ld"
+  $CC $CFLAGS -nostartfiles -Wl,--gc-sections -Wl,--allow-multiple-definition \
+    -Wl,-Map,"$OUT/$2.map" -T "$OUT/$2.ld" $OBJS -o "$OUT/$2.elf"
+  arm-none-eabi-objcopy -O binary "$OUT/$2.elf" "$OUT/$2.bin"
+}
+link 0x00002000 fw
+link 0x0001BC00 fw_b
+mv "$OUT/fw.bin" "$OUT/fw_a.bin"
 
-arm-none-eabi-objcopy -O binary "$OUT/fw.elf" "$OUT/fw.bin"
-echo "=== ORIGIN=$ORIGIN size ==="; arm-none-eabi-size "$OUT/fw.elf"
+arm-none-eabi-size "$OUT/fw.elf"
 echo "=== layout symbols ==="
 arm-none-eabi-nm "$OUT/fw.elf" | grep -iE '__data_(load|start|end)|__bss_(start|end)|__stack_top|Reset_Handler' | sort
-echo "bin bytes: $(wc -c < "$OUT/fw.bin")"
+python3 tools/mkota.py "$OUT/fw_a.bin" "$OUT/fw_b.bin" "$OUT/fw.bin"

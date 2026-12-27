@@ -6,16 +6,15 @@
 #include "flash_map.h"
 #include "portal.h"
 
-/* The list is written from the end of the staging area downwards, an upload
-   from the start upwards: the list survives every upload that does not reach
-   it. Header in the last row, below it the rows of entries; within a row they
+/* The list is written from the end of its area downwards (it once shared the
+   staging area, see flash_map.h). Header in the last row, below it the rows of entries; within a row they
    ascend. Change the magic with the format or the ranges in stove_link.c: the
    new firmware then discovers again. */
 #define SL_MAGIC 0x324C4353u              /* "SCL2" */
 typedef struct { uint16_t k; uint8_t v[6]; } pack_t;   /* letter bit | id - 20000; 12 characters of 4 bits */
 #define PER_ROW  (FLASH_ROW_SZ / sizeof(pack_t))
-#define HDR_ADDR (STAGE_BASE + STAGE_MAX - FLASH_ROW_SZ)
-#define SL_MAX   ((STAGE_MAX / FLASH_ROW_SZ - 1u) * PER_ROW)
+#define HDR_ADDR (SCAN_END - FLASH_ROW_SZ)
+#define SL_MAX   (((SCAN_END - SCAN_BASE) / FLASH_ROW_SZ - 1u) * PER_ROW)
 #define ROW_ADDR(i) (HDR_ADDR - ((i) / PER_ROW + 1u) * FLASH_ROW_SZ)
 #define ENTRY(i) ((const pack_t *)ROW_ADDR(i) + (i) % PER_ROW)
 
@@ -84,10 +83,10 @@ int scanlog_end(void)
 	return 1;
 }
 
-void scanlog_upload(uint32_t len)
+void scanlog_upload(uint32_t end)
 {
 	if (s_active) { s_active = 0; s_flushed = 0; return; }     /* unfinished: no header yet */
-	if (!s_flushed || STAGE_BASE + len <= ROW_ADDR(s_flushed - 1u)) return;
+	if (!s_flushed || end <= ROW_ADDR(s_flushed - 1u)) return;
 	nvm_erase_row(HDR_ADDR);
 	s_flushed = 0;
 }

@@ -2,6 +2,7 @@
    polled SysTick millisecond timing. No CMSIS. */
 #include <stdint.h>
 #include "samd21_regs.h"
+#include "flash_map.h"
 
 extern uint32_t __data_load, __data_start, __data_end, __bss_start, __bss_end;
 extern uint32_t __stack_top;
@@ -18,7 +19,7 @@ void (* const g_vectors[])(void) = {
 	Reset_Handler,                /* 1  reset       */
 	Default_Handler,              /* 2  NMI         */
 	Default_Handler,              /* 3  HardFault   */
-	0,0,0,0,0,0,0,                /* 4-10 reserved  */
+	0,0,0, (void(*)(void))FILE_MARK, 0,0,0,   /* 4-10 reserved  */
 	Default_Handler,              /* 11 SVC         */
 	0,0,                          /* 12-13 reserved */
 	Default_Handler,              /* 14 PendSV      */

@@ -2,15 +2,30 @@
 #ifndef FLASH_MAP_H
 #define FLASH_MAP_H
 
-/* Stage 1 (standalone): app is linked at 0x0000 and this bootloader region is
-   unused. Stage 5 will move the app to APP_BASE and put the bootloader at 0.  */
 #define BOOT_BASE     0x00000000u
 #define BOOT_SIZE     0x00002000u          /* 8 KiB  */
 #define APP_BASE      0x00002000u
-#define APP_MAX       0x0001C000u          /* 112 KiB */
-#define DPNAME_BASE   0x0001E000u          /* 8 KiB: names given to endpoints */
-#define STAGE_BASE    0x00020000u          /* OTA staging ~120 KiB */
-#define STAGE_MAX     0x0001E000u
+#define APP_MAX       0x00017C00u          /* 95 KiB, also LENGTH in flash.ld.in */
+#define DPNAME_BASE   0x00019C00u          /* 8 KiB: names given to endpoints */
+#define STAGE_BASE    0x0001BC00u          /* second firmware slot, as big as the first at APP_BASE */
+#define SCAN_BASE     0x00033800u          /* 42 KiB: list of the last discovery */
+#define SCAN_END      0x0003E000u
+
+/* Up to 1.10.4 the staging area began at 0x20000 and held the list too. The
+   bootloader looks in both places. The app uploads to the old place unless the
+   bootloader has this mark at 0x1C (a reserved vector, 0 before): so every mix of old
+   and new can still be updated over Wi-Fi.                                   */
+#define STAGE_OLD     0x00020000u
+#define DPNAME_OLD    0x0001E000u
+#define BOOT_MARK     0x3250414Du
+
+/* An upload goes to the slot that is not running and is started from there. The
+   firmware is linked for BOOT0; the file brings a list of the addresses to
+   change for BOOT1 and a SHA-256 (tools/mkota.py). A file without them (up to
+   1.11.0) runs in BOOT0 only: the bootloader copies it there if necessary.  */
+#define FILE_MARK     0x31424146u          /* vector 7 of an app whose file has that footer */
+#define FOOT_MAGIC    0x42414834u          /* "4HAB" */
+#define FOOT_LEN      48u                  /* magic, image length, table length, 0, SHA-256 */
 #define CONFIG_BASE   0x0003E000u          /* 8 KiB config */
 #define CONFIG_SIZE   0x00002000u
 /* NOTE: this module's NVM user row sets EEPROM=2, which reserves the LAST 4 KiB
@@ -19,6 +34,7 @@
 #define DPS_BASE      0x0003E400u          /* remembered stove datapoint set (<=3 rows) */
 #define OTAPW_BASE    0x0003E800u          /* firmware upload password (own row) */
 #define APPIN_BASE    0x0003E900u          /* fixed Wi-Fi access point (own row) */
+#define SLOTREC_BASE  0x0003EA00u          /* which slot starts (slot.h), two rows */
 #define LEDCFG_BASE 0x0003EC00u     /* LED brightness (own row: never touches the Wi-Fi config) */
 
 #endif
