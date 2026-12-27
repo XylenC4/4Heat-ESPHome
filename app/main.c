@@ -21,6 +21,7 @@
 #include "dpname.h"
 #include "led.h"
 #include "linkcheck.h"
+#include "srvcheck.h"
 #include "wdt.h"
 #include "dbg.h"
 #include "samd21_regs.h"
@@ -137,6 +138,17 @@ void net_up(uint32_t ip, uint32_t gw)
 	g_srv_ip = ip;
 	portal_start(0, ip);
 	esphome_start();                       /* ESPHome native API on :6053 */
+	srv_check_started(g_ms);
+}
+
+/* srvcheck.c: a server did not open */
+void net_restart_servers(void)
+{
+	if (!g_srv_ip) return;
+	portal_stop(); esphome_stop();
+	portal_start(0, g_srv_ip);
+	esphome_start();
+	srv_check_started(g_ms);
 }
 
 void net_down(void)
@@ -243,6 +255,7 @@ int main(void)
 	mb_init(); MB.d0 = FWVER; mb_log("boot"); MB.state=1;
 	wifilog_init(PM_RCAUSE);
 	link_check_init();         /* reboot count kept across our own reboots */
+	srv_check_init();
 	wdt_init();               /* ~8 s watchdog: auto-reset if we ever hang */
 	nvm_init();
 	scanlog_init();           /* list of the last discovery */
@@ -304,7 +317,7 @@ int main(void)
 		ota_tick(g_ms);
 		led_tick(g_ms);
 		wifilog_tick(g_ms, !gApMode && MB.state == 5);
-		if (!gApMode) { join_tick(g_ms); link_check_tick(g_ms); }
+		if (!gApMode) { join_tick(g_ms); link_check_tick(g_ms); if (MB.state == 5) srv_check_tick(g_ms); }
 #ifdef PIN_BLINK
 		pin_blink_tick(g_ms);
 #endif

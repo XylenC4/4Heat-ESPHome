@@ -103,6 +103,9 @@
 #define PM_APBAMASK     REG32(PM_BASE + 0x14)
 #define PM_APBAMASK_WDT (1u << 4)
 #define PM_RCAUSE       REG8 (PM_BASE + 0x38)
+#define PM_RCAUSE_POR   (1u << 0)   /* power-on                       */
+#define PM_RCAUSE_BOD12 (1u << 1)
+#define PM_RCAUSE_BOD33 (1u << 2)
 #define PM_RCAUSE_EXT   (1u << 4)   /* external (reset pin / button)  */
 #define PM_RCAUSE_WDT   (1u << 5)   /* watchdog                       */
 #define PM_RCAUSE_SYST  (1u << 6)   /* system reset request (reboot)  */

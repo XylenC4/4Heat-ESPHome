@@ -23,7 +23,7 @@ enum {
 	WL_REFUSED,     /* chip refused a command */
 	WL_REBOOT,      /* v = WLR_* */
 };
-enum { WLR_GATEWAY = 1, WLR_REFUSED, WLR_NO_IP, WLR_NO_CONN, WLR_USER };
+enum { WLR_GATEWAY = 1, WLR_REFUSED, WLR_NO_IP, WLR_NO_CONN, WLR_USER, WLR_SERVERS, WLR_HA_SILENT };
 
 uint32_t wifilog_now(void);              /* log clock: seconds, goes on over restarts */
 void wifilog_init(uint8_t rcause);

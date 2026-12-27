@@ -72,6 +72,7 @@ typedef struct {
 static cli_t  gCli[NCLI];
 static SOCKET gDns  = -1;
 static SOCKET gHttp = -1;
+static int8_t gHttpOk;     /* 1 = listening, 0 = not yet, -1 = failed */
 static uint8_t gAp;
 static uint8_t gIp[4];
 static uint8_t gDnsBuf[512];
@@ -974,10 +975,13 @@ void portal_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg)
 		switch (u8Msg) {
 		case SOCKET_MSG_BIND: {
 			tstrSocketBindMsg *m=(tstrSocketBindMsg*)pvMsg;
-			if (m && m->status==0) listen(gHttp, 3);
+			if (m && m->status==0) { if (listen(gHttp, 3) < 0) gHttpOk = -1; }
+			else gHttpOk = -1;
 		} break;
-		case SOCKET_MSG_LISTEN:
-			break;
+		case SOCKET_MSG_LISTEN: {
+			tstrSocketListenMsg *m=(tstrSocketListenMsg*)pvMsg;
+			gHttpOk = (m && m->status==0) ? 1 : -1;
+		} break;
 		case SOCKET_MSG_ACCEPT: {
 			tstrSocketAcceptMsg *a=(tstrSocketAcceptMsg*)pvMsg;
 			if (a && a->sock>=0) {
@@ -1063,6 +1067,8 @@ void portal_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg)
 }
 
 /* ---------- lifecycle ---------- */
+int portal_listening(void) { return gHttpOk; }
+
 void portal_start(uint8_t ap_mode, uint32_t own_ip_le)
 {
 	struct sockaddr_in a;
@@ -1075,6 +1081,7 @@ void portal_start(uint8_t ap_mode, uint32_t own_ip_le)
 	a.sin_family=AF_INET; a.sin_addr.s_addr=0;
 
 	gHttp = socket(AF_INET, SOCK_STREAM, 0);
+	gHttpOk = gHttp >= 0 ? 0 : -1;
 	if (gHttp >= 0) { a.sin_port=_htons(80); bind(gHttp,(struct sockaddr*)&a,sizeof(a)); }
 
 	if (ap_mode) {
@@ -1089,6 +1096,7 @@ void portal_start(uint8_t ap_mode, uint32_t own_ip_le)
 void portal_stop(void)
 {
 	int i;
+	gHttpOk = 0;
 	for (i=0;i<NCLI;i++) if (gCli[i].used){ close(gCli[i].s); gCli[i].used=0; }
 	if (gHttp>=0){ close(gHttp); gHttp=-1; }
 	if (gDns >=0){ close(gDns);  gDns =-1; }

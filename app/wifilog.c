@@ -131,7 +131,8 @@ static const char *chip_err(uint8_t v)
 
 static int ev_text(char *b, int n, int max, const ev_t *e)
 {
-	static const char *const why[] = { "?", "router does not answer", "Wi-Fi chip refuses commands", "no IP for 5 min", "no connection for 5 min", "upload or settings" };
+	static const char *const why[] = { "?", "router does not answer", "Wi-Fi chip refuses commands", "no IP for 5 min", "no connection for 5 min", "upload or settings",
+	                                    "servers do not open", "nothing from Home Assistant" };
 	switch (e->type) {
 	case WL_BOOT:
 		n = sa(b, n, max, "Started: ");
@@ -152,7 +153,7 @@ static int ev_text(char *b, int n, int max, const ev_t *e)
 	case WL_PING_LOST: n = sa(b, n, max, "Router did not answer"); break;
 	case WL_PING_BACK: n = sa(b, n, max, "Router answers again"); break;
 	case WL_REFUSED:  n = sa(b, n, max, "Wi-Fi chip refused a command"); break;
-	case WL_REBOOT:   n = sa(b, n, max, "Restarting: "); n = sa(b, n, max, why[e->v < 6 ? e->v : 0]); break;
+	case WL_REBOOT:   n = sa(b, n, max, "Restarting: "); n = sa(b, n, max, why[e->v < sizeof(why) / sizeof(why[0]) ? e->v : 0]); break;
 	default:          n = sa(b, n, max, "?"); break;
 	}
 	if (e->n > 1) { n = sa(b, n, max, " x"); n = ia(b, n, max, e->n); }

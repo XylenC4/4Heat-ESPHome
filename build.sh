@@ -35,6 +35,7 @@ SRCS="
  app/dpname.c
  app/otapw.c
  app/linkcheck.c
+ app/srvcheck.c
  app/wifi_join.c
  app/wifilog.c
  app/winc_socket.c

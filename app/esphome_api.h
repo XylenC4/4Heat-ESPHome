@@ -20,7 +20,8 @@ void esphome_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg);
 void esphome_tick(uint32_t ms);
 /* Drop (without close) a client slot whose socket id was reused by the WINC. */
 int  esphome_ready(void);
-int  esphome_clients(void);          /* connected + subscribed clients */            /* accepting Home Assistant connections */
+int  esphome_clients(void);          /* connected + subscribed clients */
+int  esphome_listening(void);        /* 1 listening, 0 not yet, -1 failed */            /* accepting Home Assistant connections */
 void esphome_forget_sock(int8_t sock);
 
 #endif

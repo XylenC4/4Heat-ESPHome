@@ -67,11 +67,12 @@ static int startable(int i)
 /* Other slot wanted? Only if what is there is complete. */
 static void go_back(slotrec_t *r)
 {
-	int o = !r->active, i;
-	if (BC.presses < BC_PRESSES && !(r->trial && BC.crashes >= BC_CRASHES)) return;
+	int o = !r->active, i, hung = r->trial && BC.crashes >= BC_CRASHES;
+	if (BC.presses < BC_PRESSES && !hung) return;
 	BC.presses = 0; BC.crashes = 0;
 	if (!(r->valid & (1u << o)) || !startable(o) ||
 	    crc32((const uint8_t *)SLOT_ADDR(o), APP_MAX) != r->crc[o]) return;
+	if (hung) r->valid &= (uint8_t)~(1u << r->active);      /* 5 presses must not start it again */
 	r->active = (uint8_t)o; r->trial = 0;
 	slot_save(r);
 	for (i = 0; i < 16; i++) NOINIT[i] = 0;          /* these presses do not mean setup mode */

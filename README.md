@@ -33,10 +33,10 @@ local, cloud-free setup experience, over-the-air updates, and a native
   or wrong file changes nothing.
   - The previous version is kept. **Press reset 5 times**, each within 10 s of the last,
     to go back to it (and again to return). A new version that hangs 3 times before it
-    has run for a minute is replaced by the previous one by itself.
+    has run for a minute is replaced by the previous one by itself and not started again.
     Whenever the other slot starts, also after an upload, **all three LEDs blink fast
-    for 10 s**, then the firmware starts. (Going back
-    with the button was tested on the module, going back after hangs only in an emulator.)
+    for 10 s**, then the firmware starts. (Going back with the button and after hangs
+    was tested on the module; that a hung version is not started again only in an emulator.)
   - `GET /stove.txt` shows which one runs (`boot=0` or `boot=1`), whether there is a version to go back to,
     and `trial=1` during the first minute of a new one.
   - Uploads and writes need a **password**. The default is `4Heat`; set your own on
@@ -56,6 +56,15 @@ local, cloud-free setup experience, over-the-air updates, and a native
   Wi-Fi chip refuses 5 commands in a row (~10 s). Reboots by the check are
   counted in the debug mailbox (`0x20007C94`: reboots << 16 | armed << 15 |
   misses).
+- **Server check** — after the Wi-Fi comes back, the web server and the Home
+  Assistant API are opened again; if one of them is refused (2 s) or not
+  listening (10 s), both are opened again, 3 times, then the module restarts.
+  And when Home Assistant was connected since power-up but nothing came from it
+  for 5 min while the module was connected, the module restarts; if Home
+  Assistant still stays away, the next restart waits 10, 20, 40, then 80 min.
+  (A server could stay dead for hours while the router still answered pings.
+  Tested against a simulated Wi-Fi chip; runs on the module, not yet seen there
+  in a real dropout.)
 - **Home Assistant via the ESPHome native API** (TCP 6053, plaintext) — no
   cloud, no MQTT broker, no custom HA plugin. Add it in HA under
   *Settings → Devices → ESPHome* by the module's IP. The device shows up as

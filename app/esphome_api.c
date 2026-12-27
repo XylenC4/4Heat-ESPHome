@@ -22,6 +22,7 @@
 #include "dbg.h"
 #include "stove.h"
 #include "portal.h"
+#include "srvcheck.h"
 #include "esphome_api.h"
 #include "winc_socket.h"
 #include "stove_link.h"
@@ -65,7 +66,7 @@
 #define API_VER_MINOR 10
 
 /* firmware version, shown on Home Assistant's device page (DeviceInfo) */
-#define FW_VERSION     "1.12.0"
+#define FW_VERSION     "1.12.1"
 
 #define KEY_BTN_ON     9u      /* datapoint keys have a letter in bits 24..31 */
 #define KEY_BTN_OFF    10u
@@ -167,6 +168,7 @@ typedef struct {
 
 static apicli_t gCli[NAPI];
 static SOCKET   gApi = -1;
+static int8_t gApiOk;      /* 1 = listening, 0 = not yet, -1 = failed */
 static uint8_t  gMac[6];
 static char     gMacStr[18];
 static uint32_t gNow;           /* ms, updated by esphome_tick() */
@@ -547,7 +549,7 @@ static void handle_msg(apicli_t *c, uint32_t type, const uint8_t *payload, uint3
 	case MT_AUTH_REQ:    enq(c, MT_AUTH_RESP, gScratch, 0); break;   /* invalid_password=false */
 	case MT_DEVINFO_REQ: send_devinfo(c); break;
 	case MT_LIST_REQ:    c->list_pos = 0; break;
-	case MT_SUBSCRIBE:   c->subscribed = 1; c->state_pos = 0; break;
+	case MT_SUBSCRIBE:   c->subscribed = 1; c->state_pos = 0; srv_check_ha(gNow); break;
 	case MT_PING_REQ:    enq(c, MT_PING_RESP, gScratch, 0); break;
 	case MT_BUTTON_CMD:
 	case MT_NUMBER_CMD:
@@ -607,6 +609,8 @@ int esphome_clients(void){ int i, n = 0; for (i=0;i<NAPI;i++) if (gCli[i].used &
 /* datapoints known (discovered or remembered), and not of another board */
 int esphome_ready(void){ return g_dp_count > 0 && (g_link_state != LINK_SCAN || stove_link_known_board()); }
 
+int esphome_listening(void){ return gApiOk; }
+
 void esphome_start(void){
 	struct sockaddr_in a;
 	int i;
@@ -616,6 +620,7 @@ void esphome_start(void){
 	memset(&a,0,sizeof(a));
 	a.sin_family=AF_INET; a.sin_addr.s_addr=0; a.sin_port=_htons(6053);
 	gApi = socket(AF_INET, SOCK_STREAM, 0);
+	gApiOk = gApi >= 0 ? 0 : -1;
 	if (gApi >= 0) bind(gApi, (struct sockaddr*)&a, sizeof(a));
 	mb_log("esphome: api up :6053");
 }
@@ -626,6 +631,7 @@ void esphome_stop(void){
 	int i;
 	for (i=0;i<NAPI;i++) if (gCli[i].used) { close(gCli[i].s); cli_free(&gCli[i]); }
 	if (gApi >= 0) { close(gApi); gApi = -1; }
+	gApiOk = 0;
 }
 
 int esphome_owns(int8_t sock){
@@ -644,8 +650,10 @@ void esphome_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg){
 	if (sock == gApi){
 		switch (u8Msg){
 		case SOCKET_MSG_BIND: { tstrSocketBindMsg *m=(tstrSocketBindMsg*)pvMsg;
-			if (m && m->status==0) listen(gApi, 2); } break;
-		case SOCKET_MSG_LISTEN: break;
+			if (m && m->status==0) { if (listen(gApi, 2) < 0) gApiOk = -1; }
+			else gApiOk = -1; } break;
+		case SOCKET_MSG_LISTEN: { tstrSocketListenMsg *m=(tstrSocketListenMsg*)pvMsg;
+			gApiOk = (m && m->status==0) ? 1 : -1; } break;
 		case SOCKET_MSG_ACCEPT: { tstrSocketAcceptMsg *acc=(tstrSocketAcceptMsg*)pvMsg;
 			if (acc && acc->sock>=0){ apicli_t *c;
 				/* the WINC reused this id: any slot still holding it is dead */
@@ -692,6 +700,7 @@ void esphome_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg){
 				break; }
 			/* recv was issued into rx + (old rxlen); new bytes land at rx[rxlen] */
 			c->pinged = 0;
+			if (c->subscribed) srv_check_ha(gNow);
 			c->rxlen += (uint16_t)r->s16BufferSize;
 			parse_frames(c);
 			if (c->rxlen < sizeof(c->rx))
