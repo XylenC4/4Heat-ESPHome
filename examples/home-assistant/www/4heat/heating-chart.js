@@ -4,6 +4,25 @@
    and once at 100 %; both stop at the ends and so come together. The band between them is what is not known yet.
    "references" are other sensors drawn between their own lowest (10 %) and highest value (90 %) of the period. */
 (() => {
+/* Texts in the language of the user's Home Assistant profile; English if a language or a text is missing.
+   In heating.yaml "t:key" stands for one of these texts. States (on, off, unavailable) come from Home Assistant. */
+const TEXT = {
+  en: { title: 'Temperatures and outputs, last 24 hours', t1: 'T1 outside', t2: 'T2 buffer bottom', t3: 'T3 buffer middle', t4: 'T4 heating flow', t5: 'T5 buffer top',
+    p3: 'P3 mixer opens', p4: 'P4 mixer closes', p5: 'P5 burner request (unconfirmed)', p6: 'P6 heating pump', pump: 'Heating pump', opens: 'Mixer opens', closes: 'Mixer closes', burner: 'Burner request (unconfirmed)',
+    circuit: 'Heating circuit', mixer: 'Mixer position (estimated)', unknown: 'not known yet', toggle: 'Click: show or hide', failed: 'History could not be loaded: ' },
+  de: { title: 'Temperaturen und Ausgänge, letzte 24 Stunden', t1: 'T1 Außen', t2: 'T2 Puffer unten', t3: 'T3 Puffer Mitte', t4: 'T4 Heizungsvorlauf', t5: 'T5 Puffer oben',
+    p3: 'P3 Mischer öffnet', p4: 'P4 Mischer schließt', p5: 'P5 Brenneranforderung (unbestätigt)', p6: 'P6 Heizungspumpe', pump: 'Heizungspumpe', opens: 'Mischer öffnet', closes: 'Mischer schließt', burner: 'Brenneranforderung (unbestätigt)',
+    circuit: 'Heizkreis', mixer: 'Mischerstellung (geschätzt)', unknown: 'noch unbekannt', toggle: 'Klick: ein- oder ausblenden', failed: 'Verlauf konnte nicht geladen werden: ' },
+  fr: { title: 'Températures et sorties, dernières 24 heures', t1: 'T1 extérieur', t2: 'T2 ballon tampon bas', t3: 'T3 ballon tampon milieu', t4: 'T4 départ chauffage', t5: 'T5 ballon tampon haut',
+    p3: 'P3 vanne mélangeuse ouvre', p4: 'P4 vanne mélangeuse ferme', p5: 'P5 demande brûleur (non confirmé)', p6: 'P6 pompe de chauffage', pump: 'Pompe de chauffage', opens: 'Vanne mélangeuse ouvre', closes: 'Vanne mélangeuse ferme', burner: 'Demande brûleur (non confirmé)',
+    circuit: 'Circuit de chauffage', mixer: 'Position de la vanne (estimée)', unknown: 'pas encore connue', toggle: 'Clic : afficher ou masquer', failed: "Impossible de charger l'historique : " },
+  it: { title: 'Temperature e uscite, ultime 24 ore', t1: 'T1 esterna', t2: 'T2 puffer basso', t3: 'T3 puffer centro', t4: 'T4 mandata riscaldamento', t5: 'T5 puffer alto',
+    p3: 'P3 miscelatrice apre', p4: 'P4 miscelatrice chiude', p5: 'P5 richiesta bruciatore (non confermato)', p6: 'P6 pompa riscaldamento', pump: 'Pompa riscaldamento', opens: 'Miscelatrice apre', closes: 'Miscelatrice chiude', burner: 'Richiesta bruciatore (non confermato)',
+    circuit: 'Circuito di riscaldamento', mixer: 'Posizione miscelatrice (stimata)', unknown: 'non ancora nota', toggle: 'Clic: mostra o nascondi', failed: 'Impossibile caricare lo storico: ' },
+};
+const lang = h => (h && ((h.locale && h.locale.language) || h.language)) || 'en';
+const text = (h, k) => { const l = lang(h); return (TEXT[l] || TEXT[l.split('-')[0]] || TEXT.en)[k] || TEXT.en[k] || k; };
+const fill = (h, x) => typeof x === 'string' ? (x.startsWith('t:') ? text(h, x.slice(2)) : x) : Array.isArray(x) ? x.map(y => fill(h, y)) : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).map(([k, v]) => [k, fill(h, v)])) : x;
 const LIGHT = ['#257de0', '#f47230', '#00b894', '#f2a600', '#ee7fac', '#008a17', '#ec4647', '#6a4ce2', '#7a7a7a'];
 const DARK = ['#338ced', '#e76624', '#00a888', '#d28e05', '#e24d8b', '#0aac23', '#eb6263', '#9887ef', '#a5a5a5'];
 const NS = 'http://www.w3.org/2000/svg';
@@ -46,7 +65,7 @@ class HeatingChart extends HTMLElement {
         const o = this._hass.states[s.entity]; s.o = o; if (o) this._add(s, Date.parse(o.last_updated), o.state);
       }
       this._loaded = true; this._msg.textContent = '';
-    } catch (e) { this._msg.textContent = 'History could not be loaded: ' + (e && e.message || e); }
+    } catch (e) { this._msg.textContent = text(this._hass, 'failed') + (e && e.message || e); }
     this._busy = false; this._draw();
   }
   _build() {
@@ -64,7 +83,7 @@ class HeatingChart extends HTMLElement {
     this._plot = div('plot', card); this._plot.tabIndex = 0; this._plot.setAttribute('role', 'img'); this._plot.setAttribute('aria-label', this._c.title || 'Heating chart');
     this._svg = el('svg', {}, this._plot); this._tip = div('tip', this._plot); this._msg = div('msg', card); this._leg = div('legend', card);
     for (const s of this._s) {
-      const b = document.createElement('button'); b.setAttribute('aria-pressed', 'true'); b.title = 'Click: show or hide';
+      const b = document.createElement('button'); b.setAttribute('aria-pressed', 'true'); b.title = text(this._hass, 'toggle');
       s.k = div('key' + (s.bin && !s.open ? ' bin' : ''), b); b.append(s.name + ' '); s.b = document.createElement('b'); b.append(s.b);
       b.onclick = () => { s.hide = !s.hide; b.setAttribute('aria-pressed', String(!s.hide)); this._draw(); }; this._leg.append(b);
     }
@@ -73,8 +92,9 @@ class HeatingChart extends HTMLElement {
     this._plot.onkeydown = e => { const d = { ArrowLeft: -8, ArrowRight: 8 }[e.key]; if (d && this._g) { e.preventDefault(); this._hover(Math.min(this._g.R, Math.max(this._g.L, (this._hx == null ? this._g.R : this._hx) + d))); } };
   }
   _color(s) { return s.ref ? (this._dark ? '#84b9f3' : '#0f4a96') : (this._dark ? DARK : LIGHT)[s.i % 9]; }
+  _state(s, v) { const h = this._hass, o = h && h.states[s.entity]; try { if (o && h.formatEntityState) return h.formatEntityState(o, v); } catch (e) { /* plain state */ } return v; }
   _num(v) { return v === '' || v == null || isNaN(v) ? null : +v; }
-  _val(s, v) { if (s.open) { if (!v) return '–'; const d = (v.hi - v.lo) / 2; return d > 30 ? 'not known yet' : '≈ ' + Math.round((v.lo + v.hi) / 2) + ' %' + (d >= 1 ? ' ± ' + Math.round(d) : ''); } return v == null || v === 'unavailable' || v === 'unknown' ? '–' : s.bin ? (v === 'on' ? 'on' : 'off') : s.ref ? (this._num(v) == null ? '–' : this._num(v).toLocaleString((this._hass && this._hass.language) || [], { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' ' + (s.unit || '')) : (this._num(v) == null ? '–' : this._num(v) + ' °C'); }
+  _val(s, v) { if (s.open) { if (!v) return '–'; const d = (v.hi - v.lo) / 2; return d > 30 ? text(this._hass, 'unknown') : '≈ ' + Math.round((v.lo + v.hi) / 2) + ' %' + (d >= 1 ? ' ± ' + Math.round(d) : ''); } return v == null || v === 'unavailable' || v === 'unknown' ? '–' : s.bin ? this._state(s, v) : s.ref ? (this._num(v) == null ? '–' : this._num(v).toLocaleString(lang(this._hass), { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' ' + (s.unit || '')) : (this._num(v) == null ? '–' : this._num(v) + ' °C'); }
   /* position over time: [{ t, v: { lo, hi } }] */
   _pos(s, now) {
     const step = s.pulse_seconds || 4, full = s.travel_seconds || 90, lag = 2, ev = [];
@@ -125,11 +145,24 @@ class HeatingChart extends HTMLElement {
     const g = this._g; if (!g) return; this._cross.textContent = ''; if (x == null || x < g.L - 8 || x > g.R + 8) { this._hx = null; this._tip.style.display = 'none'; return; }
     x = Math.min(g.R, Math.max(g.L, x)); this._hx = x; const t = g.t0 + (x - g.L) / (g.R - g.L) * (g.t1 - g.t0);
     el('line', { x1: x, x2: x, y1: g.T, y2: g.B, stroke: this._dark ? '#777' : '#999' }, this._cross);
-    const tip = this._tip; tip.textContent = ''; div('', tip, new Date(t).toLocaleString((this._hass && this._hass.language) || [], { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }));
+    const tip = this._tip; tip.textContent = ''; div('', tip, new Date(t).toLocaleString(lang(this._hass), { weekday: 'short', hour: '2-digit', minute: '2-digit', hour12: false }));
     for (const s of this._s) { if (s.hide) continue; const v = this._at(s, t), y = s.y(v); if (y != null) el('circle', { cx: x, cy: y, r: 4, fill: this._color(s), stroke: 'var(--card-background-color,#fff)', 'stroke-width': 2 }, this._cross);
       const r = div('r', tip); div('key' + (s.bin && !s.open ? ' bin' : ''), r).style.borderColor = this._color(s); const b = document.createElement('b'); b.textContent = this._val(s, v); r.append(b, s.name); }
     tip.style.display = 'block'; const w = tip.offsetWidth; tip.style.left = (x + 14 + w > g.W ? Math.max(0, x - 14 - w) : x + 14) + 'px';
   }
 }
+/* Wraps any card and replaces "t:key" in its configuration by the text in the user's language. */
+class HeatingTranslate extends HTMLElement {
+  setConfig(c) { if (!c.card) throw new Error('card missing'); this._c = c; this._l = null; if (this._hass) this._make(); }
+  set hass(h) { this._hass = h; if (this._c && this._l !== lang(h)) this._make(); else if (this._e) this._e.hass = h; }
+  getCardSize() { return this._e && this._e.getCardSize ? this._e.getCardSize() : 12; }
+  async _make() {
+    const l = this._l = lang(this._hass), c = this._c, helpers = await window.loadCardHelpers(); if (l !== this._l || c !== this._c) return;
+    const e = helpers.createCardElement(fill(this._hass, c.card)); e.hass = this._hass;
+    e.addEventListener('ll-rebuild', ev => { ev.stopPropagation(); this._make(); }, { once: true });
+    this._e = e; this.style.display = 'block'; this.replaceChildren(e);
+  }
+}
+if (!customElements.get('heating-translate-card')) customElements.define('heating-translate-card', HeatingTranslate);
 if (!customElements.get('heating-chart-card')) customElements.define('heating-chart-card', HeatingChart);
 })();

@@ -15,6 +15,8 @@ values; nothing on it writes to the controller.
 - **Chart** (`heating-chart.js`, a small custom card without dependencies):
   temperatures with a scale; on/off outputs in the same plot without one (off = 10 %
   of the height, on = 90 %). Click a name to hide its line.
+- **Languages:** names and titles in English, German, French and Italian, in the
+  language of each user's Home Assistant profile (see below).
 
 ## Install
 
@@ -46,13 +48,23 @@ depend on the names of the module and of the datapoints. After changing
 `heating-chart.js`, raise the number after `?v=`, or browsers keep the old file.
 Files in `/config/www` can be opened without logging in.
 
+## Languages
+
+States (on, off, unavailable) and number formats come from Home Assistant, in any
+of its languages. Names and titles come from the table `TEXT` at the top of
+`heating-chart.js`; in `heating.yaml`, `t:pump` stands for its entry `pump`. The
+card `custom:heating-translate-card` around the dashboard replaces them. Missing
+languages fall back to English. To add one, copy a block of the table and
+translate it. The French and Italian texts have not been checked by native
+speakers. The dashboard's own title ("Heating") is not translated.
+
 ## Estimated mixer position
 
 The Clima600 has no value for the mixer position. The chart adds up the opening
 and closing pulses instead:
 
 ```yaml
-- name: Mixer position (estimated)
+- name: t:mixer
   open: binary_sensor.4heat_esphome_p3_mixer_opens
   close: binary_sensor.4heat_esphome_p4_mixer_closes
   pulse_seconds: 4      # TIM008 / TIM009
