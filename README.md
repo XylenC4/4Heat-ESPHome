@@ -302,7 +302,8 @@ After the ESP32 powers up, or the module is reset by its button or power, it:
 
 1. opens its own access point **`4Heat-swd`** (no password, the ESP32 is at
    `192.168.4.1`); it never joins another network;
-2. serves the HTTP API below for 5 minutes, kept open as long as it is being
+2. serves the HTTP API below for at least 5 minutes, and as long as a device
+   is connected to `4Heat-swd` (until 30 s after it left) or the API is being
    used (each request keeps it open for at least 2 more minutes);
 3. turns Wi-Fi off, releases the SWD lines and goes into deep sleep
    (`tools/swd_sleep.py`). A timer wakes it every 10 s to read the firmware's
@@ -322,12 +323,21 @@ noticed; switch the power off and on instead, that always opens a window.
 Whenever the ESP32 is not in the middle of a request, SWDIO, SWCLK and nRESET
 are inputs without pulls, the same as nothing being connected.
 
+**Connection log.** Every 10 s, also while it sleeps, the ESP32 reads over SWD
+whether the firmware runs, its Wi-Fi state and IP, the link check, the reset
+cause and the green and red LEDs (green = Home Assistant connected, red = no
+answer from the controller), without stopping the module. A line goes to its
+own flash when something changed, else every 10 min (`tools/connlog.py`, about
+5 nights). `http://192.168.4.1/` shows it as a table with a summary; times
+come from the browser's clock and are known back to the ESP32's last power-up.
+
 Every request needs `?key=4Heat` (`KEY` in `tools/swd_wifi.py`). The key is
 public and the access point is open, so during a window anyone in radio range
 gets full control of the module, including reading its Wi-Fi password.
 
 | Request                                   | Does                                              |
 |-------------------------------------------|---------------------------------------------------|
+| `GET /`, `GET /log.txt` (no key)          | connection log of the module, see below |
 | `GET /status`                             | target IDs, firmware state, IP, last log, time left |
 | `GET /read?addr=0&len=0x40000`            | raw read (default: the whole 256 KiB flash, ~85 s) |
 | `POST /flash?addr=0x2000` + image as body | write, verify, reset (36 KiB app: ~40 s)          |

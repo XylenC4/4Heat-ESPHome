@@ -10,6 +10,7 @@ import machine, struct
 from machine import Pin
 import dumplib as d
 import samd_flash as sf
+import connlog
 
 CHECK_S = 10
 MAGIC, TICK = 0x20007C00, 0x20007C08     # debug mailbox, see app/dbg.h
@@ -43,7 +44,7 @@ def sleep(tick=None):
     """Deep sleep; the ESP32 restarts in CHECK_S seconds. Does not return."""
     if tick is None:
         tick = read()[0] or 0
-    machine.RTC().memory(b'SLP' + struct.pack('<I', tick))
+    machine.RTC().memory(b'SLP' + struct.pack('<I', tick) + connlog.blob())
     machine.deepsleep(CHECK_S * 1000)
 
 
@@ -54,6 +55,8 @@ def check():
     if machine.reset_cause() != machine.DEEPSLEEP_RESET or mem[:3] != b'SLP':
         return False                     # power-up or reset of the ESP32
     prev = struct.unpack('<I', mem[3:7])[0]
+    connlog.restore(mem[7:])
+    connlog.tick()
     tick, cause = read()
     if was_reset(prev, tick, cause):
         return True

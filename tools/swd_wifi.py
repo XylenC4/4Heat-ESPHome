@@ -4,7 +4,7 @@
 # After the ESP32 boots or the module is reset:
 #   1. open the access point "4Heat-swd" (no password, 192.168.4.1);
 #   2. serve a small HTTP API on port 80 for WINDOW_S seconds, kept open while
-#      it is being used;
+#      it is being used and while a device is connected to the access point;
 #   3. switch Wi-Fi off, release the SWD lines and deep sleep until the module
 #      is reset by its button or power (swd_sleep.py, noticed within ~10 s).
 #
@@ -14,6 +14,8 @@
 #
 # Every request needs ?key=4Heat (KEY below).
 #
+#   GET  /  and /log.txt              connection log of the module (connlog.py),
+#                                     the only pages without the key
 #   GET  /status                      target IDs, firmware mailbox, time left
 #   GET  /read?addr=0&len=0x40000     raw memory/flash read (default: whole flash)
 #   POST /flash?addr=0x2000           write the request body to flash, verify, reset
@@ -39,9 +41,11 @@ import dumplib as d
 import samd_flash as sf
 import cmsis_dap
 import swd_sleep
+import connlog
 
 WINDOW_S = 300           # window after boot
 EXTEND_S = 120           # each request keeps the window open at least this long
+STATION_S = 30           # a connected device keeps it open; this long after it left
 AP_SSID = '4Heat-swd'
 FLASH_SIZE = 0x40000
 MB = 0x20007C00          # debug mailbox, see app/dbg.h
@@ -381,6 +385,14 @@ def handle(c, key, left_s):
         k, _, v = h.decode().partition(':')
         hdrs[k.strip().lower()] = v.strip()
     path, _, qs = target.partition('?')
+    if method == 'GET' and path in ('/', '/log.txt'):
+        if path == '/':
+            return reply(c, 200, connlog.PAGE, 'text/html')
+        parts = [p.encode() for p in connlog.text()]       # line by line: no big buffer
+        reply(c, 200, b'', 'text/plain', sum(len(p) for p in parts))
+        for p in parts:
+            c.write(p)
+        return False
     q = {}
     for kv in qs.split('&'):
         if kv:
@@ -391,7 +403,7 @@ def handle(c, key, left_s):
         reply(c, 403, 'missing or wrong key\n')
         return False
     log(method, path)
-    if path in ('/', '/status') and method == 'GET':
+    if path == '/status' and method == 'GET':
         reply(c, 200, status_text(left_s))
     elif path == '/read' and method == 'GET':
         do_read(c, q)
@@ -444,9 +456,24 @@ def listener(port):
     return l
 
 
+def stations():
+    """Devices connected to the access point; None if this build can't tell."""
+    try:
+        return len(network.WLAN(network.AP_IF).status('stations'))
+    except Exception:
+        return None
+
+
+def later(deadline, secs):
+    t = time.ticks_add(time.ticks_ms(), secs * 1000)
+    return t if time.ticks_diff(t, deadline) > 0 else deadline
+
+
 def serve(key, boot_ms):
     global HALTED_AT
     deadline = time.ticks_add(boot_ms, WINDOW_S * 1000)
+    seen = 0
+    logged = time.ticks_ms()
     srv = listener(80)
     dap = listener(cmsis_dap.PORT)
     poll = select.poll()
@@ -460,6 +487,15 @@ def serve(key, boot_ms):
                     do_resume()
                 except Exception as e:
                     log('resume failed:', e)
+            if time.ticks_diff(time.ticks_ms(), logged) >= 10000:
+                logged = time.ticks_ms()
+                connlog.tick()
+            n = stations()
+            if n:
+                deadline = later(deadline, STATION_S)
+            if n is not None and n != seen:
+                log('devices on the access point: %d' % n)
+                seen = n
             ready = poll.poll(1000)
             if not ready:
                 continue
@@ -501,9 +537,7 @@ def serve(key, boot_ms):
                 machine.reset()
             if stop:
                 break
-            ext = time.ticks_add(time.ticks_ms(), EXTEND_S * 1000)
-            if time.ticks_diff(ext, deadline) > 0:
-                deadline = ext
+            deadline = later(deadline, EXTEND_S)
     finally:
         srv.close()
         dap.close()
@@ -532,6 +566,8 @@ def main(woke=False):
     boot = time.ticks_ms()
     WOKE = 'module reset' if woke else 'ESP32 power-up/reset (cause %d)' % machine.reset_cause()
     machine.RTC().memory(b'')
+    if not woke:
+        connlog.tick('start')
     log('started by', WOKE)
     try:
         log('access point', AP_SSID, 'ip', access_point())
