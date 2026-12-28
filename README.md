@@ -53,6 +53,9 @@ local, cloud-free setup experience, over-the-air updates, and a native
     browsers keep working). The password is kept in flash as a salted SHA-256.
   - Forgot it? Double-press reset and set a new one on the setup hotspot's
     *Firmware update* page (linked from its login page): no old password needed there.
+    Over SWD, erasing the row `0x3E800`-`0x3E8FF` clears the password, and the
+    module starts with the first-start page again (with the ESP32 bridge:
+    `POST /flash?addr=0x3E800` with 256 bytes of `0xFF`). Tested on the module.
   - One upload at a time; a second one gets HTTP 409. An upload that goes
     silent is dropped after 20 s.
   - From a shell: `curl -m 40 -H 'X-OTA-Password: ...' --data-binary @build/fw.bin http://<ip>/ota`
