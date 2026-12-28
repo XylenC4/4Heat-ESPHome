@@ -82,7 +82,8 @@ static uint32_t s_deadline;
 static uint8_t  s_got;
 static char     s_r_val[12];
 static uint8_t  s_praw[18], s_pgot;  /* probe: first frame after the query, whatever it is */
-static uint8_t  s_pl, s_pp, s_ps;     /* probe: letter, thousand, id in it */
+static uint8_t  s_pl;                 /* probe: letter */
+static uint32_t s_pid;                /* probe: ID */
 
 /* writes (only on request: stove_link_write) */
 typedef struct { char l; uint32_t id; uint32_t v; } wr_t;
@@ -769,7 +770,7 @@ void stove_link_init(void)
 /* ---------------- probe (branch probe-scan) ---------------- */
 static void probe_send(void)
 {
-	send_query(g_probe_letters[s_pl], (uint32_t)s_pp * 1000u + s_ps, T_SCAN_WAIT);
+	send_query(g_probe_letters[s_pl], s_pid, T_SCAN_WAIT);
 }
 
 static void probe_step(void)
@@ -783,16 +784,15 @@ static void probe_step(void)
 	}
 	if (s_pgot) probe_add(s_q_letter, s_q_id, s_praw);
 	g_probe_done++;
-	if (++s_ps >= PROBE_PER) {
-		s_ps = 0;
-		if (++s_pp >= PROBE_BLOCKS) {
-			s_pp = 0;
-			if (!g_probe_letters[++s_pl] || !g_probe_on) {
-				probe_end();
-				mb_log("probe: done");
-				go_poll();
-				return;
-			}
+	if (g_probe_to != PROBE_PATTERN) s_pid++;                      /* a range: every ID */
+	else s_pid += s_pid % 1000u < PROBE_PER - 1u ? 1u : 1001u - PROBE_PER;   /* PP000-PP009 */
+	if (s_pid > (g_probe_to != PROBE_PATTERN ? g_probe_to : (PROBE_BLOCKS - 1u) * 1000u + PROBE_PER - 1u)) {
+		s_pid = g_probe_to != PROBE_PATTERN ? g_probe_from : 0;
+		if (!g_probe_letters[++s_pl] || !g_probe_on) {
+			probe_end();
+			mb_log("probe: done");
+			go_poll();
+			return;
 		}
 	}
 	if (!g_probe_on) { probe_end(); go_poll(); return; }   /* stopped by an upload */
@@ -804,13 +804,13 @@ static void probe_step(void)
 	probe_send();
 }
 
-int stove_link_probe(const char *l, int n)
+int stove_link_probe(const char *l, int n, uint32_t from, uint32_t to)
 {
 	int r;
 	if (g_link_state == LINK_SCAN || g_link_state == LINK_PROBE || s_in_write) return 0;
-	if ((r = probe_begin(l, n)) <= 0) return r;
+	if ((r = probe_begin(l, n, from, to)) <= 0) return r;
 	s_wait = 0;
-	s_pl = 0; s_pp = 0; s_ps = 0; s_brk = 0;
+	s_pl = 0; s_pid = to != PROBE_PATTERN ? from : 0; s_brk = 0;
 	g_link_state = LINK_PROBE;
 	mb_log("probe: started");
 	probe_send();

@@ -493,7 +493,9 @@ static int probe_fill(cli_t *c, char *b, int max)
 		n=iapp(b,n,max,(int)g_probe_total); b[n++]=';';
 		n=iapp(b,n,max,(int)cnt); b[n++]=';';
 		n=iapp(b,n,max,(int)probe_area()); b[n++]=';';
-		n=sapp(b,n,max,g_probe_letters); b[n++]='\n';
+		n=sapp(b,n,max,g_probe_letters); b[n++]=';';
+		if (g_probe_to != PROBE_PATTERN) { n=iapp(b,n,max,(int)g_probe_from); b[n++]='-'; n=iapp(b,n,max,(int)g_probe_to); }
+		b[n++]='\n';
 	}
 	for (; (uint32_t)c->list < cnt && c->list < c->lend && n < max - 90; c->list++) {
 		probeent_t e = probe_get((uint32_t)c->list);
@@ -607,10 +609,10 @@ static const char PAGE_PROBE[] = HDR_HTML_S HEAD_S
 "th{white-space:nowrap}td.h{font-family:monospace;font-size:12px;color:#555;word-break:break-all}.f{display:flex;gap:6px}.f button{background:#999}.f .on{background:#c0392b}small{color:#777}.x td{color:#c0392b}\n"
 ".v{cursor:pointer;color:#999;padding:0 4px}.v.on{color:#c0392b}#m{position:absolute;background:#fff;border:1px solid #999;border-radius:7px;padding:8px;width:250px;box-shadow:0 3px 12px #0004}\n"
 "#m div{max-height:260px;overflow:auto}#m label{display:block;color:#222}#m label input{width:auto;margin:3px 6px 3px 0}#m .f button{padding:5px}#m p{margin:4px 0}</style>\n"
-"<h2>Probe scan</h2><p><small>Test firmware: asks the letters below (never B or J: those write) with IDs PP000&ndash;PP009, PP = 00&ndash;99, about 110 ms per ID.\n"
+"<h2>Probe scan</h2><p><small>Test firmware: asks the letters below (never B or J: those write) with IDs PP000&ndash;PP009, PP = 00&ndash;99, or with every ID of a range (at most 5000), about 110 ms per ID.\n"
 "Every frame that comes back is kept in the other firmware slot; the same answer for the following IDs is one row (first&ndash;last ID, count).\n"
 "Red: not the usual answer (letter + 1 with the asked ID). <a href=/probe.txt>/probe.txt</a> as text.</small></p>\n"
-"<p id=i>Loading&hellip;</p><div class=f><input id=l placeholder=Letters><input type=password id=pw placeholder='Upload password'><button class=on id=go>Start probe</button></div><p id=s></p>\n"
+"<p id=i>Loading&hellip;</p><div class=f><input id=l placeholder=Letters><input id=r placeholder='IDs, e.g. 10000-10255 (empty: PP000-PP009)'><input type=password id=pw placeholder='Upload password'><button class=on id=go>Start probe</button></div><p id=s></p>\n"
 "<table><thead><tr><th>Query<span class=v>&#9662;</span><th>IDs<span class=v>&#9662;</span><th>Count<span class=v>&#9662;</span><th>Answer<span class=v>&#9662;</span><th>Answer ID<span class=v>&#9662;</span><th>Value<span class=v>&#9662;</span><th>Hex<span class=v>&#9662;</span><th>Kind<span class=v>&#9662;</span></thead><tbody id=t></tbody></table>\n"
 "<p><a href='/datapoints'>Datapoints</a> &middot; <a href='/'>&larr; Back</a></p><div id=m hidden></div>\n"
 "<script>\n"
@@ -621,9 +623,9 @@ static const char PAGE_PROBE[] = HDR_HTML_S HEAD_S
 "function pass(r,w){for(var c in X)if(c!=w){var x=(r[c]||'').toLowerCase();if(!x.includes(X[c].q)||X[c].s.has(r[c])!=X[c].i)return 0}return 1}\n"
 "function tr(r){var o=document.createElement('tr');r.slice(0,8).forEach((v,c)=>{var d=o.insertCell();d.textContent=v;if(c==6)d.className='h'});if(r[7]!='usual')o.className='x';return o}\n"
 "function draw(){var b=$('t'),f=document.createDocumentFragment(),n=0;R.forEach(r=>{if(pass(r,-1)){f.append(tr(r));n++}});b.replaceChildren(f);info(n)}\n"
-"function info(n){if(n==null)n=$('t').rows.length;$('i').textContent=(S[0]=='1'?'Running: '+S[1]+' of '+S[2]+' IDs asked, letters '+S[5]+'. ':'Not running'+(S[2]>0?' ('+S[1]+' of '+S[2]+' asked, letters '+S[5]+')':'')+'. ')+(N<S[3]?'Loading\\u2026 ':'')+n+' of '+R.length+' rows shown.'}\n"
+"function info(n){if(n==null)n=$('t').rows.length;$('i').textContent=(S[0]=='1'?'Running: '+S[1]+' of '+S[2]+' IDs asked, letters '+S[5]+(S[6]?', IDs '+S[6]:'')+'. ':'Not running'+(S[2]>0?' ('+S[1]+' of '+S[2]+' asked, letters '+S[5]+(S[6]?', IDs '+S[6]:'')+')':'')+'. ')+(N<S[3]?'Loading\\u2026 ':'')+n+' of '+R.length+' rows shown.'}\n"
 "async function load(){if(busy)return;busy=1;try{for(;;){var from=Math.max(0,Math.min(N,(S[3]||0)-(S[0]=='1'?1:0))),x=await(await fetch('/probe.txt?from='+from,{signal:AbortSignal.timeout(8e3)})).text(),l=x.trim().split('\\n');\n"
-"S=l.shift().slice(1).split(';');if(!$('l').value)$('l').value=S[5];if(+S[3]<R.length){R=[];N=0;continue}\n"
+"S=l.shift().slice(1).split(';');if(!$('l').value)$('l').value=S[5];if(!$('r').value&&S[6]&&!lt)$('r').value=S[6];if(+S[3]<R.length){R=[];N=0;continue}\n"
 "var add=l.filter(y=>y.includes(';')).map(parse);add.forEach(r=>{R[r[8]]=r});N=Math.max(N,from+add.length);if(+S[3]<N)N=+S[3];\n"
 "draw();if(N>=+S[3])break}}catch(e){$('s').textContent='Load failed: '+e.message}busy=0;clearTimeout(lt);lt=setTimeout(load,S[0]=='1'?5e3:6e4)}\n"
 "function mark(){document.querySelectorAll('.v').forEach((e,c)=>e.classList.toggle('on',c in X))}\n"
@@ -637,7 +639,7 @@ static const char PAGE_PROBE[] = HDR_HTML_S HEAD_S
 "document.querySelectorAll('.v').forEach((e,c)=>e.onclick=v=>{v.stopPropagation();if(!$('m').hidden&&$('m').c==c)return $('m').hidden=1;$('m').c=c;menu(c,e)});\n"
 "document.onclick=e=>{if(!$('m').contains(e.target))$('m').hidden=1};\n"
 "$('go').onclick=async()=>{if(S[0]=='1'&&!confirm('A probe is running. Start a new one? The answers so far are erased.'))return;if(S[0]!='1'&&+S[3]&&!confirm('Start a new probe? The '+S[3]+' rows shown are erased.'))return;\n"
-"try{var r=await fetch('/probe-start',{method:'POST',headers:{'X-OTA-Password':$('pw').value,'X-Letters':$('l').value.toUpperCase().replace(/[^A-Z]/g,'')}});$('s').textContent=await r.text();if(r.ok){R=[];N=0;S=[];draw();setTimeout(load,1500)}}catch(e){$('s').textContent='Failed: '+e.message}};\n"
+"try{var r=await fetch('/probe-start',{method:'POST',headers:{'X-OTA-Password':$('pw').value,'X-Letters':$('l').value.toUpperCase().replace(/[^A-Z]/g,''),...($('r').value.trim()?{'X-Range':$('r').value.replace(/[^0-9-]/g,'')}:{})}});$('s').textContent=await r.text();if(r.ok){R=[];N=0;S=[];draw();setTimeout(load,1500)}}catch(e){$('s').textContent='Failed: '+e.message}};\n"
 "load()\n"
 "</script>\n";
 
@@ -964,10 +966,20 @@ static void handle_request(cli_t *c)
 		tx_start_p(c, PAGE_PROBE, sizeof(PAGE_PROBE) - 1);
 		return;
 	} else if (!gAp && !strncmp(c->buf, "POST /probe-start", 17)) {
-		const char *pw, *l; int pn = hdr_str(c->buf, he, "X-OTA-Password", &pw), ln = hdr_str(c->buf, he, "X-Letters", &l), k;
+		const char *pw, *l, *r; int pn = hdr_str(c->buf, he, "X-OTA-Password", &pw), ln = hdr_str(c->buf, he, "X-Letters", &l), rn = hdr_str(c->buf, he, "X-Range", &r), k, j;
+		uint32_t rg[2] = { 0, PROBE_PATTERN };      /* X-Range: "10000-10255" */
+		if (rn > 0) {
+			rg[0] = rg[1] = 0; j = 0;
+			for (k = 0; k < rn; k++) {
+				if (r[k] >= '0' && r[k] <= '9' && rg[j] < 100000u) rg[j] = rg[j] * 10u + (uint32_t)(r[k] - '0');
+				else if (r[k] == '-' && !j) j = 1;
+				else { rg[0] = 1; rg[1] = 0; break; }      /* refused below */
+			}
+			if (!j) rg[1] = rg[0];
+		}
 		n = resp_put(c->buf, sizeof(c->buf), !otapw_check(pw, pn) ? RESP("401 Unauthorized", "Refused: wrong or missing upload password")
-		             : (k = ln > 0 ? stove_link_probe(l, ln) : stove_link_probe(PROBE_DEFAULT, sizeof(PROBE_DEFAULT) - 1)) > 0 ? RESP("200 OK", "Probe started")
-		             : k < 0 ? RESP("400 Bad Request", "Letters: only " PROBE_ALLOWED " (B and J write)") : RESP("409 Conflict", "Busy: discovery, probe or upload running"));
+		             : (k = ln > 0 ? stove_link_probe(l, ln, rg[0], rg[1]) : stove_link_probe(PROBE_DEFAULT, sizeof(PROBE_DEFAULT) - 1, rg[0], rg[1])) > 0 ? RESP("200 OK", "Probe started")
+		             : k < 0 ? RESP("400 Bad Request", "Letters: only " PROBE_ALLOWED " (B and J write); range: from-to, at most 5000 IDs") : RESP("409 Conflict", "Busy: discovery, probe or upload running"));
 	} else if (!strncmp(c->buf, "GET /changes.txt", 16)) {
 		c->list = 0; c->lkind = LIST_CHANGES;
 		n = list_fill(c);

@@ -15,6 +15,7 @@ extern int portal_ota_busy(void);
 uint8_t  g_probe_on;
 uint32_t g_probe_done, g_probe_total;
 char     g_probe_letters[sizeof(PROBE_ALLOWED)] = PROBE_DEFAULT;
+uint32_t g_probe_from, g_probe_to = PROBE_PATTERN;
 
 static probeent_t s_row[256 / sizeof(probeent_t)];
 static uint32_t   s_n;              /* entries written or in s_row */
@@ -33,7 +34,7 @@ void probe_init(void)
 	while (s_n < PROBE_MAX && e[s_n].magic == PE_MAGIC) s_n++;
 }
 
-int probe_begin(const char *l, int n)
+int probe_begin(const char *l, int n, uint32_t from, uint32_t to)
 {
 	slotrec_t r;
 	int other = !ota_own_slot(), i, k = 0;
@@ -44,6 +45,7 @@ int probe_begin(const char *l, int n)
 		if (!memchr(w, l[i], (size_t)k)) w[k++] = l[i];
 	}
 	if (!k) return -1;
+	if (to != PROBE_PATTERN && (to < from || to > 99999u || to - from >= PROBE_RANGE_MAX)) return -1;
 	w[k] = 0;
 	memcpy(g_probe_letters, w, (size_t)k + 1u);
 	slot_load(&r);
@@ -54,7 +56,8 @@ int probe_begin(const char *l, int n)
 	nvm_erase_row(probe_area());
 	s_n = 0; s_has = 0;
 	g_probe_done = 0;
-	g_probe_total = (uint32_t)k * PROBE_BLOCKS * PROBE_PER;
+	g_probe_from = from; g_probe_to = to;
+	g_probe_total = (uint32_t)k * (to != PROBE_PATTERN ? to - from + 1u : PROBE_BLOCKS * PROBE_PER);
 	g_probe_on = 1;
 	return 1;
 }

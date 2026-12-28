@@ -53,7 +53,7 @@ const char *stove_link_info(int i);
 int  stove_parse_val(const char *val12, int32_t *out);   /* 0 = not a number */
 int  stove_decode(uint32_t key, const char *val12, int32_t *out);
 void stove_link_rescan(void);      /* forget nothing yet; rediscover now */
-int  stove_link_probe(const char *letters, int n);   /* probe-scan branch: 0 = busy, -1 = bad letters */
+int  stove_link_probe(const char *letters, int n, uint32_t from, uint32_t to);   /* to = PROBE_PATTERN: PP000-PP009 */   /* probe-scan branch: 0 = busy, -1 = bad letters */
 
 /* Queue a write; it goes out between queries, is retried 3x and the board's
    echo updates the value. Allowed: 'B' + a discovered read/write parameter

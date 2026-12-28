@@ -3,7 +3,8 @@
 #include <stdint.h>
 
 /* Test firmware (branch probe-scan): asks the chosen letters with the first ten
-   IDs of every thousand (00000-00009, 01000-01009 ... 99000-99009) and keeps
+   IDs of every thousand (00000-00009, 01000-01009 ... 99000-99009), or every
+   ID of a range, and keeps
    every frame that comes back, raw, in the other firmware slot (95 KB).
    Answers that repeat the one before (same value, the ID echoed or the same
    frame) are merged into one entry with its first and last ID and a count.
@@ -15,6 +16,8 @@
 #define PROBE_DEFAULT "CDEFGHIKLMNOPQRSTUVWXYZ"
 #define PROBE_PER     10u            /* IDs per thousand */
 #define PROBE_BLOCKS  100u           /* thousands: 00 .. 99 */
+#define PROBE_PATTERN 0xFFFFFFFFu    /* g_probe_to: no range, the PP000-PP009 pattern */
+#define PROBE_RANGE_MAX 5000u        /* IDs per letter in a range */
 
 typedef struct {                     /* 32 bytes: 8 per flash row */
 	uint8_t  magic, q;               /* q = query letter */
@@ -27,9 +30,10 @@ typedef struct {                     /* 32 bytes: 8 per flash row */
 extern uint8_t  g_probe_on;
 extern uint32_t g_probe_done, g_probe_total;
 extern char     g_probe_letters[sizeof(PROBE_ALLOWED)];
+extern uint32_t g_probe_from, g_probe_to;   /* the ID range, or to = PROBE_PATTERN */
 
 void       probe_init(void);         /* boot: count what a previous probe left */
-int        probe_begin(const char *letters, int n);   /* 0 = upload running, -1 = bad letters */
+int        probe_begin(const char *letters, int n, uint32_t from, uint32_t to);   /* 0 = upload running, -1 = bad letters or range */
 void       probe_add(char q, uint32_t id, const uint8_t *raw18);
 void       probe_end(void);          /* write what is left */
 uint32_t   probe_count(void);        /* entries, the one being merged included */
