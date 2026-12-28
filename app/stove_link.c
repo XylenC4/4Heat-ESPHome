@@ -4,6 +4,7 @@
 #include "samd21_regs.h"
 #include "dbg.h"
 #include "dpinfo.h"
+#include "textlog.h"
 #include "scanlog.h"
 #include "endpoints.h"
 #include "portal.h"
@@ -41,12 +42,16 @@ static const range_t k_ranges[] = {
 	{ 'I', 30000, 30999 },
 	{ 'I', 40000, 40999 },
 	{ 'I', 50000, 50999 },
+	/* identity letters: 12-character text answers, kept apart (textlog.h) */
+	{ 'C', 10000, 10999 }, { 'E', 10000, 10999 }, { 'G', 10000, 10999 },
+	{ 'R', 10000, 10999 }, { 'T', 10000, 10999 },
 };
 #else   /* simulator: same logic, short ranges so a discovery takes seconds */
 static const range_t k_ranges[] = {
 	{ 'A', 20180, 20184 }, { 'A', 20364, 20364 }, { 'A', 20490, 20499 },
 	{ 'A', 20575, 20575 }, { 'I', 20490, 20499 },
 	{ 'I', 30000, 30019 }, { 'I', 40000, 40009 }, { 'I', 50000, 50009 },
+	{ 'C', 10000, 10002 }, { 'E', 10000, 10002 },
 };
 #endif
 #define NRANGES (sizeof(k_ranges) / sizeof(k_ranges[0]))
@@ -511,6 +516,7 @@ static void go_scan(void)
 	s_rng = 0; s_id = k_ranges[0].from;
 	s_force_scan = 0; s_brk = 0;
 	scanlog_begin();
+	textlog_begin();
 	ep_list_gone();
 	mb_log("stove: discovering datapoints");
 	send_query(k_ranges[0].q, s_id, T_SCAN_WAIT);
@@ -610,7 +616,8 @@ static void scan_step(void)
 	}
 	take_answer();
 	if (s_got) {
-		scanlog_add(DP_KEY(s_q_letter + 1, s_q_id), s_r_val);   /* ascending: ranges are sorted */
+		if (textlog_letter(s_q_letter)) textlog_add(DP_KEY(s_q_letter + 1, s_q_id), s_r_val);
+		else scanlog_add(DP_KEY(s_q_letter + 1, s_q_id), s_r_val);   /* ascending: ranges are sorted */
 		g_disc_hits++;
 	}
 	g_disc_done++;
@@ -622,6 +629,7 @@ static void scan_step(void)
 				go_wait(T_RETRY);
 				return;
 			}
+			textlog_end();
 			if (!scanlog_end()) {                  /* a firmware upload took the space */
 				mb_log("stove: discovery list lost, keeping stored set");
 				go_poll();

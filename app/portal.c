@@ -13,6 +13,7 @@
 #include "dbg.h"
 #include "winc_socket.h"
 #include "otapw.h"
+#include "textlog.h"
 #include "scanlog.h"
 #include "wifi_join.h"
 #include "wifilog.h"
@@ -477,7 +478,7 @@ static int list_fill(cli_t *c)
 {
 	char *b = c->buf;
 	int max = sizeof(c->buf), n = 0;
-	uint32_t cnt = scanlog_count(), end = (uint32_t)c->list + LIST_WORK;
+	uint32_t cnt = scanlog_count(), tn = textlog_count(), end = (uint32_t)c->list + LIST_WORK;
 	uint32_t run = 0;                         /* last key of the open range of repeats */
 	if (c->lkind == LIST_WLOG) return wifilog_fill(b, max, &c->list);
 	if (c->lkind == LIST_CHANGES) return ep_changes_fill(b, max, &c->list);
@@ -489,7 +490,7 @@ static int list_fill(cli_t *c)
 		n=iapp(b,n,max,g_disc_total); b[n++]=';';
 		n=iapp(b,n,max,stove_user_set()); b[n++]=';';
 		n=iapp(b,n,max,DP_MAX); b[n++]=';';
-		n=iapp(b,n,max,(int)cnt); b[n++]='\n';
+		n=iapp(b,n,max,(int)(cnt + tn)); b[n++]='\n';
 	}
 	for (; (uint32_t)c->list < cnt && n < max-160 && (uint32_t)c->list < end; c->list++) {
 		const scanent_t ent = scanlog_get((uint32_t)c->list), *e = &ent;
@@ -547,7 +548,15 @@ static int list_fill(cli_t *c)
 		}
 	}
 	if (run) n = run_end(b,n,max,run);
-	if ((uint32_t)c->list >= cnt) c->list = -1;      /* that was the last piece */
+	/* then the text answers of the identity letters (textlog.h): key;text;; */
+	for (; (uint32_t)c->list >= cnt && (uint32_t)c->list < cnt + tn && n < max-40; c->list++) {
+		scanent_t t = textlog_get((uint32_t)c->list - cnt);
+		int k;
+		b[n++] = DP_LETTER(t.key); n=iapp(b,n,max,(int)DP_ID(t.key)); b[n++]=';';
+		for (k=0;k<12;k++) { char ch=t.val[k]; b[n++] = (ch>=' ' && ch<0x7F && ch!=';') ? ch : '?'; }
+		b[n++]=';'; b[n++]=';'; b[n++]='\n';
+	}
+	if ((uint32_t)c->list >= cnt + tn) c->list = -1;  /* that was the last piece */
 	if (!n) b[n++]='\n';                             /* list gone meanwhile: never send 0 bytes */
 	return n;
 }

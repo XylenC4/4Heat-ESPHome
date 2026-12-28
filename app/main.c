@@ -23,6 +23,7 @@
 #include "linkcheck.h"
 #include "srvcheck.h"
 #include "wdt.h"
+#include "textlog.h"
 #include "dbg.h"
 int ota_own_slot(void);
 #include "samd21_regs.h"
@@ -260,6 +261,7 @@ int main(void)
 	wdt_init();               /* ~8 s watchdog: auto-reset if we ever hang */
 	nvm_init();
 	scanlog_init();           /* list of the last discovery */
+	textlog_init();           /* its text answers (identity letters) */
 	ep_init();                /* their repeats and change log */
 	dpname_move();
 	dpname_init();

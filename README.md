@@ -88,8 +88,11 @@ local, cloud-free setup experience, over-the-air updates, and a native
 - **Runtime datapoint discovery** — like the original module, nothing about the
   stove is hardcoded. The board is identified first; on a board seen for the
   first time every ID in A20000–21999 and I20000–21999 / 30000–30999 /
-  40000–40999 / 50000–50999 is queried once (about 11 minutes) and every ID that answers
-  is listed on `/datapoints` with its name (if known) and value. Up to 128 of
+  40000–40999 / 50000–50999, and in 10000–10999 with each identity letter
+  `C`/`E`/`G`/`R`/`T`, is queried once (about 19 minutes) and every ID that answers
+  is listed on `/datapoints` with its name (if known) and value. Answers to the
+  identity letters (`D`/`F`/`H`/`S`/`U`) are text, kept in their own list at the
+  end and never offered to Home Assistant. Up to 128 of
   them become Home Assistant entities: known IDs first, then unknown read-only
   ones, then unknown settings (see *Known datapoints* below). IDs that only
   repeat another one are left out. On a board that is only read (Clima600),
@@ -560,6 +563,7 @@ the ESP32, see above). `build/fw.elf` must match the firmware on the module.
 | `0x3E900` | fixed Wi-Fi access point    |
 | `0x3EA00` | slot record: which one starts (two rows) |
 | `0x3EC00` | LED brightness              |
+| `0x3ED00` | text answers of the last discovery (two rows) |
 | `0x3F000` | reserved (EEPROM emulation area set in the NVM user row; not erasable by the app) |
 
 ## Sources
