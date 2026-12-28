@@ -23,6 +23,7 @@
 #include "linkcheck.h"
 #include "srvcheck.h"
 #include "wdt.h"
+#include "probe.h"
 #include "textlog.h"
 #include "dbg.h"
 int ota_own_slot(void);
@@ -262,6 +263,7 @@ int main(void)
 	nvm_init();
 	scanlog_init();           /* list of the last discovery */
 	textlog_init();           /* its text answers (identity letters) */
+	probe_init();             /* probe-scan branch: answers of a previous probe */
 	ep_init();                /* their repeats and change log */
 	dpname_move();
 	dpname_init();

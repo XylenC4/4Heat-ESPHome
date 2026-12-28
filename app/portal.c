@@ -13,6 +13,7 @@
 #include "dbg.h"
 #include "winc_socket.h"
 #include "otapw.h"
+#include "probe.h"
 #include "textlog.h"
 #include "scanlog.h"
 #include "wifi_join.h"
@@ -34,7 +35,7 @@ extern const char *ota_slots(void);
 extern const char *ota_http_page(void);
 
 #define NCLI 3
-enum { LIST_DP, LIST_SHORT, LIST_WLOG, LIST_CHANGES };
+enum { LIST_DP, LIST_SHORT, LIST_WLOG, LIST_CHANGES, LIST_PROBE };
 typedef struct {
 	SOCKET  s;
 	uint16_t session;          /* driver session id at accept (ids get reused) */
@@ -431,10 +432,10 @@ static int page_status(char *b, int max)
 /* plain-text link diagnostics: state line, then "Lnnnnn=value" per datapoint */
 static int page_stove_txt(char *b, int max)
 {
-	static const char *const st[] = { "wait", "ident", "scan", "poll", "watch" };
+	static const char *const st[] = { "wait", "ident", "scan", "poll", "watch", "probe" };
 	int n=0, i;
 	n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\nConnection:close\r\n\r\nstate=");
-	n=sapp(b,n,max,st[g_link_state <= LINK_WATCH ? g_link_state : 0]);
+	n=sapp(b,n,max,st[g_link_state <= LINK_PROBE ? g_link_state : 0]);
 	n=sapp(b,n,max," present="); n=iapp(b,n,max,g_link_present);
 	n=sapp(b,n,max," dps=");     n=iapp(b,n,max,(int)g_dp_count);
 	n=sapp(b,n,max," ident=");   n=iapp(b,n,max,(int)(stove_ident() & 0x7FFFFFFFu));
@@ -474,6 +475,32 @@ static int page_stove_txt(char *b, int max)
    fills them in by the rule of ep_canon() / ep_value(). */
 #define LIST_WORK 512u         /* rows looked at per piece: keeps the main loop going */
 static int run_end(char *b, int n, int max, uint32_t key){ b[n++]='-'; n=iapp(b,n,max,(int)DP_ID(key)); b[n++]='\n'; return n; }
+/* /probe.txt: "#running;done;total;answers;area" then "query;answer frame" per answer */
+static int probe_fill(char *b, int max, int32_t *pos)
+{
+	int n = 0, k;
+	uint32_t cnt = probe_count();
+	if (*pos == 0) {
+		n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nConnection:close\r\n\r\n#");
+		n=iapp(b,n,max,g_probe_on); b[n++]=';';
+		n=iapp(b,n,max,(int)g_probe_done); b[n++]=';';
+		n=iapp(b,n,max,(int)g_probe_total); b[n++]=';';
+		n=iapp(b,n,max,(int)cnt); b[n++]=';';
+		n=iapp(b,n,max,(int)probe_area()); b[n++]='\n';
+	}
+	for (; (uint32_t)*pos < cnt && n < max - 40; (*pos)++) {
+		probeent_t e = probe_get((uint32_t)*pos);
+		uint32_t x = e.id; char id[5];
+		for (k = 4; k >= 0; k--) { id[k] = (char)('0' + x % 10u); x /= 10u; }
+		b[n++] = (char)e.q; for (k = 0; k < 5; k++) b[n++] = id[k]; b[n++] = ';';
+		for (k = 0; k < 18; k++) { char ch = e.raw[k]; b[n++] = (ch >= ' ' && ch < 0x7F && ch != ';') ? ch : '?'; }
+		b[n++] = '\n';
+	}
+	if ((uint32_t)*pos >= cnt) *pos = -1;
+	if (!n) b[n++] = '\n';
+	return n;
+}
+
 static int list_fill(cli_t *c)
 {
 	char *b = c->buf;
@@ -482,6 +509,7 @@ static int list_fill(cli_t *c)
 	uint32_t run = 0;                         /* last key of the open range of repeats */
 	if (c->lkind == LIST_WLOG) return wifilog_fill(b, max, &c->list);
 	if (c->lkind == LIST_CHANGES) return ep_changes_fill(b, max, &c->list);
+	if (c->lkind == LIST_PROBE) return probe_fill(b, max, &c->list);
 	if (c->list == 0 || c->lhead) {
 		c->lhead = 0;
 		n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nConnection:close\r\n\r\n#");
@@ -560,6 +588,23 @@ static int list_fill(cli_t *c)
 	if (!n) b[n++]='\n';                             /* list gone meanwhile: never send 0 bytes */
 	return n;
 }
+
+/* Probe page (branch probe-scan): start, progress, answers. */
+static const char PAGE_PROBE[] = HDR_HTML_S HEAD_S
+"<style>body{max-width:1050px}table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:3px 6px;border-bottom:1px solid #ddd;text-align:left}"
+".narrow{max-width:430px}.x{color:#c0392b;font-weight:600}small{color:#777}</style>"
+"<h2>4Heat probe scan</h2><p><small>Test firmware: asks every letter except B and J (those write) with IDs PP000-PP009, PP = 00-99, "
+"about 40 min. Every frame that comes back is kept in the other firmware slot; <a href=/probe.txt>/probe.txt</a> as text. "
+"Marked red: the answer is not the usual one (letter +1, same ID).</small></p>"
+"<div class=narrow><input type=password id=pw placeholder='upload password'><button id=go>Start probe</button></div><p id=s>loading...</p>"
+"<table><thead><tr><th>Query<th>Answer letter<th>Answer ID<th>Value</tr></thead><tbody id=t></tbody></table>"
+"<script>var T=document.getElementById('t'),S=document.getElementById('s');"
+"function load(){fetch('/probe.txt').then(r=>r.text()).then(x=>{var l=x.trim().split('\\n'),h=l.shift().slice(1).split(';');"
+"S.textContent=(h[0]=='1'?'Running: ':'Not running: ')+h[1]+' of '+h[2]+' asked, '+h[3]+' answers.';T.innerHTML='';"
+"l.forEach(r=>{var p=r.split(';'),q=p[0],a=p[1]||'',x=T.insertRow(),u=a[0]==String.fromCharCode(q.charCodeAt(0)+1)&&a.slice(1,6)==q.slice(1);"
+"[q,a[0],a.slice(1,6),a.slice(6)].forEach(v=>x.insertCell().textContent=v);if(!u)x.className='x'});"
+"if(h[0]=='1')setTimeout(load,1e4)}).catch(()=>setTimeout(load,5e3))}"
+"document.getElementById('go').onclick=()=>fetch('/probe-start',{method:'POST',headers:{'X-OTA-Password':document.getElementById('pw').value}}).then(r=>r.text()).then(t=>{S.textContent=t;setTimeout(load,2e3)});load()</script>";
 
 /* Sent straight from flash (tx_start_p): too big for the buffer. */
 static const char PAGE_DATAPOINTS[] = HDR_HTML_S HEAD_S
@@ -872,6 +917,16 @@ static void handle_request(cli_t *c)
 	} else if (!strncmp(c->buf, "GET /datapoints.txt", 19)) {
 		c->list = 0;
 		n = list_fill(c);
+	} else if (!strncmp(c->buf, "GET /probe.txt", 14)) {
+		c->list = 0; c->lkind = LIST_PROBE;
+		n = list_fill(c);
+	} else if (!strncmp(c->buf, "GET /probe", 10)) {
+		tx_start_p(c, PAGE_PROBE, sizeof(PAGE_PROBE) - 1);
+		return;
+	} else if (!gAp && !strncmp(c->buf, "POST /probe-start", 17)) {
+		const char *pw; int pn = hdr_str(c->buf, he, "X-OTA-Password", &pw);
+		n = resp_put(c->buf, sizeof(c->buf), !otapw_check(pw, pn) ? RESP("401 Unauthorized", "Refused: wrong or missing upload password")
+		             : stove_link_probe() ? RESP("200 OK", "Probe started") : RESP("409 Conflict", "Busy: discovery, probe or upload running"));
 	} else if (!strncmp(c->buf, "GET /changes.txt", 16)) {
 		c->list = 0; c->lkind = LIST_CHANGES;
 		n = list_fill(c);

@@ -85,6 +85,12 @@ local, cloud-free setup experience, over-the-air updates, and a native
   On its own the link only sends **read** queries (`A` read/write datapoint,
   `I` read-only datapoint, `C` board identity); `B`/`J` frames write to the
   stove and are sent only on an explicit command from Home Assistant.
+- **Probe scan (test firmware, branch `probe-scan` only)** — `/probe` asks
+  every letter except `B` and `J` (those write) with the IDs `PP000`–`PP009`
+  (PP = 00–99), 24,000 queries, and keeps every frame that comes back, raw, in
+  the other firmware slot. That slot is marked invalid first, and the next
+  upload overwrites it. Start it with the upload password; `/probe.txt` lists the
+  answers. Answers that are not the usual one (letter + 1, same ID) are marked.
 - **Runtime datapoint discovery** — like the original module, nothing about the
   stove is hardcoded. The board is identified first; on a board seen for the
   first time every ID in A20000–21999 and I20000–21999 / 30000–30999 /

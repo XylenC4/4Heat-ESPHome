@@ -4,6 +4,7 @@
 #include "samd21_regs.h"
 #include "dbg.h"
 #include "dpinfo.h"
+#include "probe.h"
 #include "textlog.h"
 #include "scanlog.h"
 #include "endpoints.h"
@@ -80,6 +81,8 @@ static uint32_t s_deadline;
 /* reply to it (filled by the frame parser) */
 static uint8_t  s_got;
 static char     s_r_val[12];
+static uint8_t  s_praw[18], s_pgot;  /* probe: first frame after the query, whatever it is */
+static uint8_t  s_pl, s_pp, s_ps;     /* probe: letter, thousand, id in it */
 
 /* writes (only on request: stove_link_write) */
 typedef struct { char l; uint32_t id; uint32_t v; } wr_t;
@@ -156,6 +159,10 @@ static void on_frame(const uint8_t *f)
 		id = id * 10u + (uint32_t)(f[k] - '0');
 	}
 	g_link_rx_frames++;
+	if (g_link_state == LINK_PROBE && s_wait && !s_in_write && !s_brk && !s_pgot) {
+		memcpy(s_praw, f, 18);
+		s_pgot = 1;
+	}
 	if (s_wait && s_in_write) {
 		/* the board echoes a write with the same letter (B) or the query letter (I) */
 		int rd = s_q_letter == 'A' || s_q_letter == 'I';   /* or a read asked for by the web page */
@@ -367,7 +374,7 @@ static void do_query(char q, uint32_t id, uint32_t wait)
 	for (k = 5; k >= 1; k--) { f[k] = (char)('0' + x % 10u); x /= 10u; }
 	memset(f + 6, '0', 12);
 	s_q_letter = q; s_q_id = id;
-	s_got = 0; s_wait = 1;
+	s_got = 0; s_pgot = 0; s_wait = 1;
 	s_deadline = s_now + T_FRAME + wait;
 	tx_frame(f);
 }
@@ -759,6 +766,56 @@ void stove_link_init(void)
 	go_wait(T_BOOT);
 }
 
+/* ---------------- probe (branch probe-scan) ---------------- */
+static void probe_send(void)
+{
+	send_query(PROBE_LETTERS[s_pl], (uint32_t)s_pp * 1000u + s_ps, T_SCAN_WAIT);
+}
+
+static void probe_step(void)
+{
+	if (s_brk) {                                   /* a poll round in between, as in a discovery */
+		take_answer();
+		if (++s_poll_i < g_dp_count) { poll_query(); return; }
+		s_brk = 0;
+		probe_send();
+		return;
+	}
+	if (s_pgot) probe_add(s_q_letter, s_q_id, s_praw);
+	g_probe_done++;
+	if (++s_ps >= PROBE_PER) {
+		s_ps = 0;
+		if (++s_pp >= PROBE_BLOCKS) {
+			s_pp = 0;
+			if (++s_pl >= sizeof(PROBE_LETTERS) - 1u || !g_probe_on) {
+				probe_end();
+				mb_log("probe: done");
+				go_poll();
+				return;
+			}
+		}
+	}
+	if (!g_probe_on) { probe_end(); go_poll(); return; }   /* stopped by an upload */
+	if (g_probe_done % SCAN_CHUNK == 0 && g_dp_count) {
+		s_brk = 1; s_poll_i = 0;
+		poll_query();
+		return;
+	}
+	probe_send();
+}
+
+int stove_link_probe(void)
+{
+	if (g_link_state == LINK_SCAN || g_link_state == LINK_PROBE || s_in_write) return 0;
+	if (!probe_begin()) return 0;
+	s_wait = 0;
+	s_pl = 0; s_pp = 0; s_ps = 0; s_brk = 0;
+	g_link_state = LINK_PROBE;
+	mb_log("probe: started");
+	probe_send();
+	return 1;
+}
+
 void stove_link_rescan(void)
 {
 	s_force_scan = 1;
@@ -783,7 +840,7 @@ void stove_link_tick(uint32_t ms)
 		return;
 	}
 	if (!s_wait) return;
-	if (!s_got && (int32_t)(s_now - s_deadline) < 0) return;
+	if (!s_got && !(s_pgot && g_link_state == LINK_PROBE && !s_brk) && (int32_t)(s_now - s_deadline) < 0) return;
 	s_wait = 0;
 	if (s_in_write) { write_done(); return; }
 	switch (g_link_state) {
@@ -791,5 +848,6 @@ void stove_link_tick(uint32_t ms)
 	case LINK_SCAN:  scan_step();  break;
 	case LINK_POLL:  poll_step();  break;
 	case LINK_WATCH: take_answer(); watch_next(); break;
+	case LINK_PROBE: probe_step(); break;
 	}
 }
