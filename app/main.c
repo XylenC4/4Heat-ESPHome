@@ -23,6 +23,7 @@
 #include "linkcheck.h"
 #include "srvcheck.h"
 #include "wdt.h"
+#include "auth.h"
 #include "probe.h"
 #include "textlog.h"
 #include "dbg.h"
@@ -317,6 +318,7 @@ int main(void)
 		if (g_armed && g_ms > DRD_WINDOW_MS) { g_drd = 0; g_armed = 0; }
 		if (g_rescan && gApMode) { g_rescan = 0; do_rescan(); }
 		stove_link_tick(g_ms);
+		auth_tick(g_ms);
 		esphome_tick(g_ms);
 		portal_tick(g_ms);
 		ota_tick(g_ms);

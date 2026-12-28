@@ -1,12 +1,12 @@
 <style>body{max-width:1100px}pre{font-size:12px;white-space:pre-wrap;word-break:break-all;background:#f6f6f6;padding:8px;border-radius:6px}.f{display:flex;gap:6px;flex-wrap:wrap}.f input,.f select{width:auto}small{color:#777}</style>
 <h2>Listen to the controller</h2><p><small>For research: the module sends nothing and records every byte the controller sends, with the time and line errors, for the time chosen (or until Stop). Polling and Home Assistant values pause meanwhile. Start it, then switch the controller off and on. A bootloader may talk at another speed: many framing errors mean the wrong baud rate. Afterwards the module checks the controller again. Replaces the probe answers. <a href=/sniff.txt>/sniff.txt</a> as text.</small></p>
-<div class=f><select id=b><option>9600<option>1200<option>2400<option>4800<option>14400<option>19200<option>38400<option>57600<option>115200</select><input id=d type=number value=10 min=1 max=60 style=width:6em> min <input type=password id=pw placeholder='Upload password'><button id=go>Start listening</button><button id=st style=background:#999>Stop</button></div>
+<div class=f><select id=b><option>9600<option>1200<option>2400<option>4800<option>14400<option>19200<option>38400<option>57600<option>115200</select><input id=d type=number value=10 min=1 max=60 style=width:6em> min<button id=go>Start listening</button><button id=st style=background:#999>Stop</button></div>
 <p id=i>Loading&hellip;</p><pre id=o></pre><p><a href='/probe'>Probe</a> &middot; <a href='/'>&larr; Back</a></p>
 <script>
 var $=x=>document.getElementById(x),T;
 function load(){fetch('/sniff.txt').then(r=>r.text()).then(x=>{var l=x.trim().split('\n'),h=l.shift().slice(1).split(';');
 $('i').textContent=(h[0]=='1'?'Listening, '+h[3]+' s left: ':'Not listening: ')+h[1]+' bytes'+(+h[2]?' at '+h[2]+' baud':'')+' (room for '+h[4]+').';
 $('o').textContent=l.length?'ms;hex;text;errors\n'+l.join('\n'):'(nothing received)';clearTimeout(T);T=setTimeout(load,h[0]=='1'?2e3:3e4)}).catch(()=>{clearTimeout(T);T=setTimeout(load,5e3)})}
-function post(u,h){fetch(u,{method:'POST',headers:Object.assign({'X-OTA-Password':$('pw').value},h)}).then(r=>r.text()).then(t=>{$('i').textContent=t;setTimeout(load,1e3)})}
+function post(u,h){fetch(u,{method:'POST',headers:h}).then(r=>r.text()).then(t=>{$('i').textContent=t;setTimeout(load,1e3)})}
 $('go').onclick=()=>post('/sniff-start',{'X-Baud':$('b').value,'X-Seconds':String(Math.round($('d').value*60))});$('st').onclick=()=>post('/sniff-stop',{});load()
 </script>

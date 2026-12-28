@@ -13,6 +13,7 @@
 #include "dbg.h"
 #include "winc_socket.h"
 #include "otapw.h"
+#include "auth.h"
 #include "pages.h"          /* PAGE_DATAPOINTS, PAGE_PROBE, PAGE_SNIFF: gzip, made by tools/mkpages.py from app/www */
 #include "probe.h"
 #include "textlog.h"
@@ -55,6 +56,8 @@ typedef struct {
 	uint8_t  lhead;            /* 1 = header lines still to send */
 	int32_t  lend;             /* LIST_PROBE: stop before this entry */
 	uint32_t lt;               /* LIST_SNIFF: ms of the next byte since the start */
+	uint32_t ip;               /* address of the browser (lockout after wrong passwords) */
+	uint8_t  auth;             /* AUTH_* of this request */
 	uint32_t ota_total;
 	uint32_t ota_written;
 	uint32_t last;             /* ms of the last socket event (stale-slot reaper) */
@@ -157,11 +160,25 @@ static int resp_put(char *b, int max, const char *r)
 
 int portal_ota_busy(void){ int i; for(i=0;i<NCLI;i++) if(gCli[i].used && gCli[i].mode==1) return 1; return 0; }
 
+/* Who sends this request: a session cookie, else the password header (scripts;
+   wrong ones count towards the lockout). Sets and returns c->auth (AUTH_*). */
+static int auth_of(cli_t *c, int he, int header)
+{
+	const char *v;
+	int n = hdr_str(c->buf, he, "Cookie", &v), k;
+	c->auth = AUTH_NONE;
+	if (n > 0 && (k = auth_session(v, n)) != AUTH_NONE) return c->auth = (uint8_t)k;
+	if (!header) return AUTH_NONE;
+	n = hdr_str(c->buf, he, "X-OTA-Password", &v);
+	if (n > 0 && (k = auth_password(c->ip, v, n)) > 0) c->auth = (uint8_t)k;
+	return c->auth;
+}
+
 /* May this client upload now? 0 = yes, else the refusal to send. */
 static const char *ota_refusal(const cli_t *c, int he){
 	const char *pw; int i, n;
-	n = hdr_str(c->buf, he, "X-OTA-Password", &pw);
-	if (!otapw_check(pw, n)) return RESP("401 Unauthorized", "Refused: wrong or missing upload password");
+	(void)pw; (void)n;
+	if (auth_of((cli_t *)c, he, 1) != AUTH_OK) return RESP("401 Unauthorized", "Refused: log in first (or wrong password)");
 	for (i=0;i<NCLI;i++)
 		if (&gCli[i] != c && gCli[i].used && gCli[i].mode == 1)
 			return RESP("409 Conflict", "Refused: another upload is running");
@@ -428,7 +445,7 @@ static int page_status(char *b, int max)
 	else n=sapp(b,n,max,"ready, not connected");
 	n=sapp(b,n,max,"</p><form method='POST' action='/stove-rescan'><button>Rediscover stove datapoints</button></form>"
 	               "<p>Home Assistant: add the ESPHome integration by this IP.</p>"
-	               "<p><a href='/datapoints'>All datapoints</a> &middot; <a href='/wifi'>Wi-Fi</a> &middot; <a href='/update'>Firmware update</a></p>");
+	               "<p><a href='/datapoints'>All datapoints</a> &middot; <a href='/wifi'>Wi-Fi</a> &middot; <a href='/update'>Firmware update</a> &middot; <a href='/logout'>Log out</a></p>");
 	return n;
 }
 
@@ -666,7 +683,8 @@ static int dp_edit(cli_t *c, int he, int name)
 	int n = c->blen - he, k, cl = hdr_int(c->buf, he, "Content-Length");
 	uint32_t key;
 	int pn = hdr_str(c->buf, he, "X-OTA-Password", &pw);
-	if (!otapw_check(pw, pn)) r = RESP("401 Unauthorized", "Refused: wrong or missing upload password");
+	(void)pw; (void)pn;
+	if (c->auth != AUTH_OK) r = RESP("401 Unauthorized", "Refused: log in first");
 	else if (portal_ota_busy()) r = RESP("409 Conflict", "Refused: an upload is running");
 	else if (cl < 0 || n < cl) r = RESP("413 Content Too Large", "Too much at once");
 	else if (name == 2) {                          /* write "B20039 12" */
@@ -711,25 +729,36 @@ static int page_update(char *b, int max)
 	int n=0;
 	n=sapp(b,n,max,HDR_HTML);
 	n=sapp(b,n,max,HEAD);
-	if (!otapw_is_set()) n=sapp(b,n,max,"<p><b>The password is still the default " OTAPW_DEFAULT ".</b> Anyone in your network can use it: set your own below.</p>");
+	if (!otapw_is_set()) n=sapp(b,n,max,"<p class=w><b>Set your own password first.</b> The default " OTAPW_DEFAULT " only opens this page; "
+	                                    "everything else works once your own is set (8-32 characters, no spaces).</p>");
 	else if (gAp) n=sapp(b,n,max,"<p>Forgot the password? Just set a new one here.</p>");
 	n=sapp(b,n,max,ota_http_page());
 	return n;
 }
 
 /* Changing the password needs the current one, except in setup mode, which
-   needs access to the module (double-press reset): that is the way back in. */
+   needs access to the module (double-press reset): that is the way back in, and
+   except while the default is in use (whoever got in knows it anyway). The
+   default cannot be set. Afterwards every session ends: log in again. */
 static int set_password(cli_t *c, int he)
 {
 	const char *pw, *nw, *r;
 	int pn = hdr_str(c->buf, he, "X-OTA-Password", &pw);
-	int nn = hdr_str(c->buf, he, "X-OTA-New", &nw);
-	if (!gAp && !otapw_check(pw, pn))
-		r = RESP("401 Unauthorized", "Refused: enter the current password in the upload password field");
-	else if (!otapw_set(nw, nn))
-		r = RESP("400 Bad Request", "Not saved: use 8-32 letters, digits or symbols, no spaces");
-	else
-		r = RESP("200 OK", "Password saved");
+	int nn = hdr_str(c->buf, he, "X-OTA-New", &nw), k = AUTH_NONE;
+	uint8_t salt[16];
+	if (!gAp && otapw_is_set()) k = auth_password(c->ip, pw, pn);
+	if (!gAp && otapw_is_set() && k != AUTH_OK)
+		r = k < 0 ? RESP("429 Too Many Requests", "Refused: too many wrong passwords, wait and try again")
+		          : RESP("401 Unauthorized", "Refused: enter the current password");
+	else if (!gAp && !otapw_is_set() && c->auth == AUTH_NONE)
+		r = RESP("401 Unauthorized", "Refused: log in first");
+	else if (!otapw_ok(nw, nn))
+		r = RESP("400 Bad Request", "Not saved: use 8-32 letters, digits or symbols, no spaces, not the default");
+	else {
+		auth_random(salt);
+		if (!otapw_set(nw, nn, salt)) r = RESP("500 Internal Server Error", "Not saved: flash error");
+		else { auth_session_end_all(); r = RESP("200 OK", "Password saved. Log in with the new one."); }
+	}
 	return resp_put(c->buf, sizeof(c->buf), r);
 }
 
@@ -803,7 +832,8 @@ static int set_ap(cli_t *c, int he)
 	int pn = hdr_str(c->buf, he, "X-OTA-Password", &pw);
 	int an = hdr_str(c->buf, he, "X-AP", &ap);
 	int aut = an == 4 && !strncmp(ap, "auto", 4);
-	if (!otapw_check(pw, pn)) r = RESP("401 Unauthorized", "Refused: wrong or missing upload password");
+	(void)pw; (void)pn;
+	if (c->auth != AUTH_OK) r = RESP("401 Unauthorized", "Refused: log in first");
 	else if (portal_ota_busy()) r = RESP("409 Conflict", "Refused: an upload is running");
 	else if (!aut && !mac_parse(ap, an, mac)) r = RESP("400 Bad Request", "Not a MAC address");
 	else {
@@ -814,6 +844,74 @@ static int set_ap(cli_t *c, int he)
 	return resp_put(c->buf, sizeof(c->buf), r);
 }
 
+
+/* ---------- login (see auth.h) ---------- */
+static int page_login(char *b, int max)
+{
+	int n = 0;
+	n=sapp(b,n,max,HDR_HTML);
+	n=sapp(b,n,max,HEAD);
+	n=sapp(b,n,max,"<h2>4Heat</h2><p>Log in to use the module.</p>"
+	               "<input type=password id=p autofocus placeholder=Password><button id=b>Log in</button><p id=m></p>");
+	if (!otapw_is_set()) n=sapp(b,n,max,"<p><small>First start: the password is " OTAPW_DEFAULT ". It only opens the page where you set your own.</small></p>");
+	if (gAp) n=sapp(b,n,max,"<p><a href='/update'>Forgot the password? Set a new one</a></p>");
+	n=sapp(b,n,max,"<script>var $=x=>document.getElementById(x);function go(){fetch('/login',{method:'POST',headers:{'X-OTA-Password':$('p').value}})"
+	               ".then(r=>r.text().then(t=>{if(r.ok)location=t=='CHANGE'?'/update':'/';else $('m').textContent=t})).catch(e=>$('m').textContent='Failed: '+e.message)}"
+	               "$('b').onclick=go;$('p').onkeydown=e=>{if(e.key=='Enter')go()}</script>");
+	return n;
+}
+
+static int do_login(cli_t *c, int he)
+{
+	const char *pw;
+	char tok[32], *b = c->buf;
+	int pn = hdr_str(c->buf, he, "X-OTA-Password", &pw), k, n = 0, max = (int)sizeof(c->buf);
+	k = auth_password(c->ip, pw, pn);
+	if (k < 0) {
+		n=sapp(b,n,max,"HTTP/1.0 429 Too Many Requests\r\nContent-Type:text/plain\r\nConnection:close\r\n\r\nToo many wrong passwords: wait ");
+		n=iapp(b,n,max,-k); return sapp(b,n,max," s and try again.");
+	}
+	if (k == AUTH_NONE) return resp_put(b, max, RESP("401 Unauthorized", "Wrong password."));
+	auth_session_new(k, tok);
+	n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nSet-Cookie: s=");
+	memcpy(b + n, tok, 32); n += 32;
+	n=sapp(b,n,max,"; Path=/; HttpOnly; SameSite=Strict\r\nContent-Type:text/plain\r\nConnection:close\r\n\r\n");
+	return sapp(b,n,max,k == AUTH_CHANGE ? "CHANGE" : "OK");
+}
+
+/* every request but the login itself needs a session; while the default password
+   is in use, only the password page. 0 = go on, else the response is in c->buf */
+static int gate(cli_t *c, int he)
+{
+	const char *b = c->buf, *v;
+	char *o = c->buf;
+	int n = 0, max = (int)sizeof(c->buf), page, w, k;
+	int pwpage = !strncmp(b, "GET /update", 11), pwset = !strncmp(b, "POST /ota-password ", 19);
+	/* these check the password themselves (once: a wrong one counts once) */
+	k = auth_of(c, he, !(pwset || !strncmp(b, "POST /login ", 11)));
+	if (!strncmp(b, "GET /login", 10) || !strncmp(b, "POST /login ", 11) || !strncmp(b, "GET /logout", 11)) return 0;
+	if (gAp && (pwpage || pwset)) return 0;                    /* the way back in */
+	if (k == AUTH_OK) return 0;
+	if (k == AUTH_CHANGE && (pwpage || pwset)) return 0;
+	if (pwset && otapw_is_set()) return 0;                     /* checks the current password itself */
+	{	/* a page (to be sent to the login), or data for a script? */
+		const char *e = strchr(b, ' ');
+		page = !strncmp(b, "GET ", 4) && strncmp(b, "GET /dp-", 8);
+		if (e) for (e++; *e && *e != ' ' && *e != '?'; e++) if (*e == '.') page = 0;   /* /x.txt, /x.js */
+	}
+	if (page) {
+		n=sapp(o,n,max,"HTTP/1.0 302 Found\r\nLocation: ");
+		n=sapp(o,n,max,k == AUTH_CHANGE ? "/update" : "/login");
+		return sapp(o,n,max,"\r\nConnection:close\r\n\r\n");
+	}
+	if (k == AUTH_CHANGE) return resp_put(o, max, RESP("403 Forbidden", "Set your own password first (/update)"));
+	if (hdr_str(b, he, "X-OTA-Password", &v) > 0 && (w = (int)auth_locked(c->ip)) > 0) {
+		n=sapp(o,n,max,"HTTP/1.0 429 Too Many Requests\r\nContent-Type:text/plain\r\nConnection:close\r\n\r\nToo many wrong passwords: wait ");
+		n=iapp(o,n,max,w); return sapp(o,n,max," s and try again.");
+	}
+	return resp_put(o, max, RESP("401 Unauthorized", "Log in first (/login)"));
+}
+
 /* ---------- request dispatch ---------- */
 static void handle_request(cli_t *c)
 {
@@ -821,7 +919,16 @@ static void handle_request(cli_t *c)
 	int n;
 	c->buf[c->blen < (int)sizeof(c->buf) ? c->blen : (int)sizeof(c->buf)-1] = 0;
 
-	if (gAp && !strncmp(c->buf, "POST /save", 10)) {
+	if ((n = gate(c, he)) > 0) { tx_start(c, n); return; }
+	if (!strncmp(c->buf, "GET /login", 10)) {
+		n = page_login(c->buf, sizeof(c->buf));
+	} else if (!strncmp(c->buf, "POST /login ", 11)) {
+		n = do_login(c, he);
+	} else if (!strncmp(c->buf, "GET /logout", 11)) {
+		const char *v; int k = hdr_str(c->buf, he, "Cookie", &v);
+		if (k > 0) auth_session_end(v, k);
+		n = sapp(c->buf, 0, sizeof(c->buf), "HTTP/1.0 302 Found\r\nLocation: /login\r\nSet-Cookie: s=; Path=/; Max-Age=0\r\nConnection:close\r\n\r\n");
+	} else if (gAp && !strncmp(c->buf, "POST /save", 10)) {
 		char ssid[33], psk[65], ap[24];
 		uint8_t mac[6];
 		int apn;
@@ -874,7 +981,8 @@ static void handle_request(cli_t *c)
 		uint32_t baud = 0, sec = 0;
 		vn = hdr_str(c->buf, he, "X-Baud", &v); for (k = 0; k < vn && v[k] >= '0' && v[k] <= '9' && baud < 1000000u; k++) baud = baud * 10u + (uint32_t)(v[k] - '0');
 		vn = hdr_str(c->buf, he, "X-Seconds", &v); for (k = 0; k < vn && v[k] >= '0' && v[k] <= '9' && sec < 100000u; k++) sec = sec * 10u + (uint32_t)(v[k] - '0');
-		if (!otapw_check(pw, pn)) n = resp_put(c->buf, sizeof(c->buf), RESP("401 Unauthorized", "Refused: wrong or missing upload password"));
+		(void)pw; (void)pn;
+		if (c->auth != AUTH_OK) n = resp_put(c->buf, sizeof(c->buf), RESP("401 Unauthorized", "Refused: log in first"));
 		else if (!strncmp(c->buf, "POST /sniff-stop", 16)) { stove_link_sniff_stop(); n = resp_put(c->buf, sizeof(c->buf), RESP("200 OK", "Stopped")); }
 		else { k = stove_link_sniff(baud ? baud : 9600u, sec ? sec : 600u);
 			n = resp_put(c->buf, sizeof(c->buf), k > 0 ? RESP("200 OK", "Listening") : k < 0 ? RESP("400 Bad Request", "Baud 1200-250000, at most 3600 s")
@@ -902,7 +1010,8 @@ static void handle_request(cli_t *c)
 			}
 			if (!j) rg[1] = rg[0];
 		}
-		n = resp_put(c->buf, sizeof(c->buf), !otapw_check(pw, pn) ? RESP("401 Unauthorized", "Refused: wrong or missing upload password")
+		(void)pw; (void)pn;
+		n = resp_put(c->buf, sizeof(c->buf), c->auth != AUTH_OK ? RESP("401 Unauthorized", "Refused: log in first")
 		             : (k = ln > 0 ? stove_link_probe(l, ln, rg[0], rg[1]) : stove_link_probe(PROBE_DEFAULT, sizeof(PROBE_DEFAULT) - 1, rg[0], rg[1])) > 0 ? RESP("200 OK", "Probe started")
 		             : k < 0 ? RESP("400 Bad Request", "Letters: only " PROBE_ALLOWED " (B and J write); range: from-to, at most 5000 IDs") : RESP("409 Conflict", "Busy: discovery, probe or upload running"));
 	} else if (!strncmp(c->buf, "GET /changes.txt", 16)) {
@@ -1032,6 +1141,8 @@ void portal_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg)
 				portal_forget_sock(a->sock);
 				esphome_forget_sock(a->sock);
 				c=cli_alloc(a->sock);
+				auth_mix(a->strAddr.sin_addr.s_addr ^ ((uint32_t)a->strAddr.sin_port << 16));
+				if (c) { c->ip = a->strAddr.sin_addr.s_addr; c->auth = AUTH_NONE; }
 				wifilog_web(0);
 				if (c) recv(c->s, c->buf, sizeof(c->buf)-1, 20000);
 				else   close(a->sock);

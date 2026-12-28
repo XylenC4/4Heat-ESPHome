@@ -31,7 +31,7 @@ SRCS="
  app/ota.c
  app/slot.c
  app/sha256.c
- app/scanlog.c app/textlog.c app/probe.c
+ app/scanlog.c app/textlog.c app/probe.c app/auth.c
  app/endpoints.c
  app/dpname.c
  app/otapw.c

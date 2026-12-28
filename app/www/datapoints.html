@@ -5,16 +5,15 @@ th{white-space:nowrap}.v{cursor:pointer;color:#999;padding:0 4px}.v.on{color:#c0
 <h2>Datapoints</h2><p id=i>Loading&hellip;</p>
 <div class=f><button id=sv class=on onclick=save()>Save ESPHome selection</button><button onclick=auto()>Automatic selection</button></div>
 <div class=f><button id=bk onclick=bak()>Save all settings to a file</button><button id=rs onclick="K||$('fi').click()">Restore settings from a file</button></div><input type=file id=fi accept=.txt hidden>
-<p id=s></p><p id=fg class=n hidden onclick=forget()>Forget the password</p><dialog id=d><form method=dialog><div id=dt></div><div class=f><button class=on value=1 id=dy></button><button value=0>Cancel</button></div></form></dialog>
+<p id=s></p><dialog id=d><form method=dialog><div id=dt></div><div class=f><button class=on value=1 id=dy></button><button value=0>Cancel</button></div></form></dialog>
 <table><thead><tr><th><input type=checkbox id=a title='Select all rows shown' onchange=mass()>ESP<th>ID<th>Name<th>Value<th>Access<th>Limits<th>Changes<th>Last values (times seen, since)</thead><tbody id=t></tbody></table><p><a href='/'>&larr; Back</a></p><div id=m hidden></div>
 <script>var $=x=>document.getElementById(x),R=[],M={},P={},S=[],V={},Z=[],N=0,H=0,B=0,o,T,MS=x=>$('s').textContent=x;
 /* N entries received, H rows shown, Z repeats waiting for their value */
 /* K: 1 = all settings are being read or written, 2 = stop it */
-var K=0,PW='',sl=t=>new Promise(f=>setTimeout(f,t)),el=(t,p,...k)=>{var e=Object.assign(document.createElement(t),p);e.append(...k);return e},tx=x=>el('p',{textContent:x});try{PW=localStorage.pw||''}catch(e){}
+var K=0,sl=t=>new Promise(f=>setTimeout(f,t)),el=(t,p,...k)=>{var e=Object.assign(document.createElement(t),p);e.append(...k);return e},tx=x=>el('p',{textContent:x});try{localStorage.removeItem('pw')}catch(e){}
 function dlg(y,...f){var d=$('d');$('dt').replaceChildren(...f);$('dy').textContent=y;d.returnValue='';d.showModal();return new Promise(k=>d.onclose=()=>k(d.returnValue=='1'))}
-function forget(){PW='';try{localStorage.removeItem('pw')}catch(e){}$('fg').hidden=1}$('fg').hidden=!PW;
-/* POST with the password: asked for once, again if it is wrong; 0 = cancelled */
-async function au(u,b){var m='',i,c,x;for(;;){if(!PW){i=el('input',{type:'password',autofocus:true});c=el('input',{type:'checkbox'});if(!await dlg('OK',tx(m+'Upload password:'),i,el('label',{},c,'Remember in this browser'))||!i.value)return 0;PW=i.value;$('fg').hidden=0;if(c.checked)try{localStorage.pw=PW}catch(e){}}x=await ft(u,{method:'POST',headers:{'X-OTA-Password':PW},body:b});if(x.status!=401)return x;forget();m='Wrong password. '}}
+/* POST with the session (login cookie); without one, off to the login page */
+async function au(u,b){var x=await ft(u,{method:'POST',body:b});if(x.status==401)location='/login';return x}
 async function post(u,b){try{var x=await au(u,b);if(!x)return false;MS(await x.text());return x.ok}catch(e){MS('Failed: '+e.message)}}
 function ago(s){return s=='-'?'before':s<60?s+' s ago':s<3600?(s/60|0)+' min ago':(s/3600).toFixed(1)+' h ago'}
 var esp=r=>r[4][0]=='e',want=r=>r[0]in P?P[r[0]]:esp(r);

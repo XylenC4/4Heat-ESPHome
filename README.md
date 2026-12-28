@@ -17,8 +17,7 @@ local, cloud-free setup experience, over-the-air updates, and a native
   access points of the same name. Three scans are merged, then the access
   points are tried from strongest to weakest; the first where the DNS server
   answers is used, or the strongest that gave an IP if DNS answers nowhere.
-  - A fixed access point (MAC address) can be picked on `/wifi` (needs the upload
-    password) or in the setup portal. Both list each network once as
+  - A fixed access point (MAC address) can be picked on `/wifi` or in the setup portal. Both list each network once as
     *Automatic* (all its access points) and the single access points below. If it can't be joined in 3
     rounds, all are tried again.
   - `/wifi` also shows every other network found before the last connect (2.4 GHz only).
@@ -40,11 +39,18 @@ local, cloud-free setup experience, over-the-air updates, and a native
     was tested on the module; that a hung version is not started again only in an emulator.)
   - `GET /stove.txt` shows which one runs (`boot=0` or `boot=1`), whether there is a version to go back to,
     and `trial=1` during the first minute of a new one.
-  - Uploads and writes need a **password**. The default is `4Heat`; set your own on
-    `/update` (8-32 characters, no spaces). Entering `4Heat` as the new password goes
-    back to the default. While it is the default, the start page and `/update` show a
-    warning; nothing is blocked. Forgot it? Double-press reset and set a new one on the setup
-    hotspot's *Firmware update* page.
+  - **Every page needs a login** (`/login`, a session cookie, `HttpOnly`,
+    `SameSite=Strict`, ends after 12 h unused or with *Log out*); scripts can send
+    the password as the `X-OTA-Password` header instead. On a new module the
+    password `4Heat` opens only the password page: set your own there (8-32
+    characters, no spaces) before anything else works. `4Heat` cannot be set
+    again. Changing the password needs the current one and ends every session.
+  - **Wrong passwords**: from one address the first 5 are free, then it waits
+    30 s, doubled with each further mistake (at most 1 h); more than 30 wrong ones
+    in 10 min from anywhere stop all password checks for 10 min (logged-in
+    browsers keep working). The password is kept in flash as a salted SHA-256.
+  - Forgot it? Double-press reset and set a new one on the setup hotspot's
+    *Firmware update* page (linked from its login page): no old password needed there.
   - One upload at a time; a second one gets HTTP 409. An upload that goes
     silent is dropped after 20 s.
   - From a shell: `curl -m 40 -H 'X-OTA-Password: ...' --data-binary @build/fw.bin http://<ip>/ota`
@@ -91,7 +97,7 @@ local, cloud-free setup experience, over-the-air updates, and a native
   slot (marked invalid first; the next upload overwrites it). The same answer for
   the following IDs is one row with first and last ID and a count; the page shows
   each frame as text and hex, updates while the probe runs and has the column
-  filters of `/datapoints`. Started with the upload password; `/probe.txt` as text.
+  filters of `/datapoints`; `/probe.txt` as text.
   **Only the default letters `ACEGIRT` are known to just read.** Other letters
   can change settings: a probe with all letters once set 15 settings of a
   Clima600 to −256 (most likely letter `N`, not reproducible on purpose). The
@@ -126,8 +132,7 @@ local, cloud-free setup experience, over-the-air updates, and a native
   survives restarts and uploads, not a power cut (218 values in total).
   Boards that repeat their read-only values under several IDs are recognised;
   only the first of the repeats is read.
-- **Your own names and selection** on `/datapoints` (needs the upload
-  password): name an endpoint (128 names,
+- **Your own names and selection** on `/datapoints`: name an endpoint (128 names,
   32 bytes each), and choose which ones are offered to ESPHome (1 to 128).
   Every column has a filter (▾ in its heading): text it contains, and the
   values to show. The box beside *ESP* selects all rows of the current view, as many
@@ -165,16 +170,13 @@ local, cloud-free setup experience, over-the-air updates, and a native
   published as "Service password", disabled by default. The meanings come from
   documentation of other boards and are not yet confirmed on every stove.
 - **Read and write single values** on `/datapoints`: the arrow icon asks the controller
-  for the value now. The pencil icon (settings `B…` only, needs the upload password) shows the
+  for the value now. The pencil icon (settings `B…` only) shows the
   allowed range, asks for confirmation, and reads the value back. The module itself
   refuses values outside a known range; for the Clima600 that is the stricter one of
   its display and its manual. Settings without a known range can be written too,
   after a warning. Tested on a Clima600
   with positive values, which read back as written; negative values, and whether a
   written value survives a power cut, are not tested yet.
-- **Password on `/datapoints`**: asked for when it is first needed and kept until the
-  page is reloaded. With *Remember* it stays in this browser, unencrypted, until
-  *Forget the password* is clicked.
 - **Save and restore all settings** on `/datapoints`: *Save* reads every setting (`B…`)
   fresh from the controller into a text file. *Restore* accepts only a complete file from
   a controller with the same product code, lists the settings that differ, and writes
@@ -533,11 +535,15 @@ the ESP32, see above). `build/fw.elf` must match the firmware on the module.
 
 ### Known issues
 
-- **The upload password is only as private as the network.** The web page is
-  plain HTTP, so the password is sent unencrypted, and while it is the default
-  anyone on the network can upload firmware and write settings. It is stored in plain text in flash, and SWD
-  access (including the ESP32 bridge during its window) bypasses it.
-- Not tested: setting a new password in setup mode without the old one, and
+- **The password is only as private as the network.** The pages are plain HTTP,
+  so the password and the session cookie travel unencrypted. SWD access
+  (including the ESP32 bridge) bypasses it. The Home Assistant API (port 6053)
+  has no password: whoever reaches it sees the selected values and can write the
+  settings Home Assistant may write.
+- A lockout is per address and for all addresses together: someone on the
+  network who keeps guessing can keep the login closed for others for up to 10
+  min at a time (logged-in browsers keep working).
+- Not tested on the module: setting a new password in setup mode without the old one, and
   `POST /save` (Wi-Fi settings) being ignored outside setup mode.
 - **Wi-Fi chip degrades after a connection flood while the core is
   stopped** (see the halt table above; measured with a test build that stalls
@@ -577,7 +583,7 @@ the ESP32, see above). `build/fw.elf` must match the firmware on the module.
 | `0x33800` | list of the last discovery (42 KB) |
 | `0x3E000` | config (Wi-Fi credentials)  |
 | `0x3E400` | remembered stove datapoints |
-| `0x3E800` | firmware upload password    |
+| `0x3E800` | web password (salted SHA-256) |
 | `0x3E900` | fixed Wi-Fi access point    |
 | `0x3EA00` | slot record: which one starts (two rows) |
 | `0x3EC00` | LED brightness              |

@@ -202,15 +202,15 @@ const char *ota_http_page(void)
 	"<p style='font-size:13px;color:#666'>Upload an app image (.bin). The module "
 	"checks it and starts it. The previous version is kept: press reset 5 times, each within "
 	"10 s, to go back.</p>"
-	"<input type=password id=p placeholder='Upload password'>"
+	"<input type=password id=p placeholder='Current password (only to change it)'>"
 	"<input type=file id=f accept='.bin'>"
 	"<button onclick='u()'>Upload &amp; apply</button><p id=s></p>"
 	"<input type=password id=w placeholder='New password (8-32 characters, no spaces)'>"
 	"<button onclick='c()'>Set password</button>"
 	"<p><a href='/'>&larr; Back</a></p>"
 	"<script>var $=i=>document.getElementById(i),m=t=>$('s').innerText=t;"
-	"function r(u,h,b){h['X-OTA-Password']=$('p').value;"
+	"function r(u,h,b){"
 	"fetch(u,{method:'POST',headers:h,body:b}).then(x=>x.text()).then(m).catch(e=>m('Failed: '+e.message))}"
 	"function u(){var f=$('f').files[0];if(f){m('Uploading '+f.size+' bytes...');r('/ota',{},f)}}"
-	"function c(){r('/ota-password',{'X-OTA-New':$('w').value})}</script>";
+	"function c(){var h={'X-OTA-New':$('w').value,'X-OTA-Password':$('p').value};fetch('/ota-password',{method:'POST',headers:h}).then(x=>x.text()).then(t=>{m(t);if(/saved/.test(t))setTimeout(()=>location='/login',1500)}).catch(e=>m('Failed: '+e.message))}</script>";
 }
