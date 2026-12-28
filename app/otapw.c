@@ -44,7 +44,7 @@ int otapw_check(const char *pw, int n)
 {
 	uint8_t diff = 0, h[32];
 	int i, k = kind();
-	if (!k) return is_default(pw, n);
+	if (!k) return 0;                         /* none set yet: nothing matches */
 	if (n < OTAPW_MIN || n > OTAPW_MAX) return 0;
 	if (k == 1) {
 		for (i = 0; i < OTAPW_MAX; i++)          /* same time wherever it differs */

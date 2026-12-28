@@ -41,10 +41,12 @@ local, cloud-free setup experience, over-the-air updates, and a native
     and `trial=1` during the first minute of a new one.
   - **Every page needs a login** (`/login`, a session cookie, `HttpOnly`,
     `SameSite=Strict`, ends after 12 h unused or with *Log out*); scripts can send
-    the password as the `X-OTA-Password` header instead. On a new module the
-    password `4Heat` opens only the password page: set your own there (8-32
-    characters, no spaces) before anything else works. `4Heat` cannot be set
-    again. Changing the password needs the current one and ends every session.
+    the password as the `X-OTA-Password` header instead. **First start**: there is
+    no password yet, every page leads to one that asks only for a new password
+    and its repeat (8-32 characters, no spaces); nothing else works until it is
+    set, and that browser is then logged in. Set it right after installing: until
+    then, whoever opens the page first sets it. The old default `4Heat` is not
+    accepted. Changing the password needs the current one and ends every other session.
   - **Wrong passwords**: from one address the first 5 are free, then it waits
     30 s, doubled with each further mistake (at most 1 h); more than 30 wrong ones
     in 10 min from anywhere stop all password checks for 10 min (logged-in

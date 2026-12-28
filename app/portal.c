@@ -729,17 +729,26 @@ static int page_update(char *b, int max)
 	int n=0;
 	n=sapp(b,n,max,HDR_HTML);
 	n=sapp(b,n,max,HEAD);
-	if (!otapw_is_set()) n=sapp(b,n,max,"<p class=w><b>Set your own password first.</b> The default " OTAPW_DEFAULT " only opens this page; "
-	                                    "everything else works once your own is set (8-32 characters, no spaces).</p>");
-	else if (gAp) n=sapp(b,n,max,"<p>Forgot the password? Just set a new one here.</p>");
+	if (!otapw_is_set()) {	/* first start: only the new password, twice */
+		n=sapp(b,n,max,"<h2>4Heat</h2><p><b>Set a password for this module.</b> It protects every page, settings and uploads "
+		               "(8-32 characters, no spaces).</p>"
+		               "<input type=password id=w autofocus placeholder='New password'><input type=password id=w2 placeholder='Repeat the new password'>"
+		               "<button id=b>Set password</button><p id=s></p>"
+		               "<script>var $=i=>document.getElementById(i),m=t=>$('s').textContent=t;function c(){if($('w').value!=$('w2').value)return m('The two passwords differ');"
+		               "fetch('/ota-password',{method:'POST',headers:{'X-OTA-New':$('w').value}}).then(x=>x.text().then(t=>{m(t);if(x.ok)location='/'})).catch(e=>m('Failed: '+e.message))}"
+		               "$('b').onclick=c;$('w2').onkeydown=e=>{if(e.key=='Enter')c()}</script>");
+		return n;
+	}
+	if (gAp) n=sapp(b,n,max,"<p>Forgot the password? Just set a new one here.</p>");
 	n=sapp(b,n,max,ota_http_page());
 	return n;
 }
 
 /* Changing the password needs the current one, except in setup mode, which
    needs access to the module (double-press reset): that is the way back in, and
-   except while the default is in use (whoever got in knows it anyway). The
-   default cannot be set. Afterwards every session ends: log in again. */
+   except on the first start, when none is set yet (the browser that sets it is
+   logged in right away). The old default cannot be set. Afterwards every other
+   session ends. */
 static int set_password(cli_t *c, int he)
 {
 	const char *pw, *nw, *r;
@@ -750,14 +759,21 @@ static int set_password(cli_t *c, int he)
 	if (!gAp && otapw_is_set() && k != AUTH_OK)
 		r = k < 0 ? RESP("429 Too Many Requests", "Refused: too many wrong passwords, wait and try again")
 		          : RESP("401 Unauthorized", "Refused: enter the current password");
-	else if (!gAp && !otapw_is_set() && c->auth == AUTH_NONE)
-		r = RESP("401 Unauthorized", "Refused: log in first");
 	else if (!otapw_ok(nw, nn))
 		r = RESP("400 Bad Request", "Not saved: use 8-32 letters, digits or symbols, no spaces, not the default");
 	else {
 		auth_random(salt);
 		if (!otapw_set(nw, nn, salt)) r = RESP("500 Internal Server Error", "Not saved: flash error");
-		else { auth_session_end_all(); r = RESP("200 OK", "Password saved. Log in with the new one."); }
+		else {
+			char tok[32], *b = c->buf;
+			int n = 0, max = (int)sizeof(c->buf);
+			auth_session_end_all();
+			auth_session_new(AUTH_OK, tok);
+			n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nSet-Cookie: s=");
+			memcpy(b + n, tok, 32); n += 32;
+			n=sapp(b,n,max,"; Path=/; HttpOnly; SameSite=Strict\r\nContent-Type:text/plain\r\nConnection:close\r\n\r\n");
+			return sapp(b,n,max,"Password saved.");
+		}
 	}
 	return resp_put(c->buf, sizeof(c->buf), r);
 }
@@ -853,10 +869,9 @@ static int page_login(char *b, int max)
 	n=sapp(b,n,max,HEAD);
 	n=sapp(b,n,max,"<h2>4Heat</h2><p>Log in to use the module.</p>"
 	               "<input type=password id=p autofocus placeholder=Password><button id=b>Log in</button><p id=m></p>");
-	if (!otapw_is_set()) n=sapp(b,n,max,"<p><small>First start: the password is " OTAPW_DEFAULT ". It only opens the page where you set your own.</small></p>");
 	if (gAp) n=sapp(b,n,max,"<p><a href='/update'>Forgot the password? Set a new one</a></p>");
 	n=sapp(b,n,max,"<script>var $=x=>document.getElementById(x);function go(){fetch('/login',{method:'POST',headers:{'X-OTA-Password':$('p').value}})"
-	               ".then(r=>r.text().then(t=>{if(r.ok)location=t=='CHANGE'?'/update':'/';else $('m').textContent=t})).catch(e=>$('m').textContent='Failed: '+e.message)}"
+	               ".then(r=>r.text().then(t=>{if(r.ok)location='/';else $('m').textContent=t})).catch(e=>$('m').textContent='Failed: '+e.message)}"
 	               "$('b').onclick=go;$('p').onkeydown=e=>{if(e.key=='Enter')go()}</script>");
 	return n;
 }
@@ -879,8 +894,9 @@ static int do_login(cli_t *c, int he)
 	return sapp(b,n,max,k == AUTH_CHANGE ? "CHANGE" : "OK");
 }
 
-/* every request but the login itself needs a session; while the default password
-   is in use, only the password page. 0 = go on, else the response is in c->buf */
+/* every request but the login itself needs a session; while no password is set
+   (first start), only the page that sets one, without a login.
+   0 = go on, else the response is in c->buf */
 static int gate(cli_t *c, int he)
 {
 	const char *b = c->buf, *v;
@@ -889,16 +905,22 @@ static int gate(cli_t *c, int he)
 	int pwpage = !strncmp(b, "GET /update", 11), pwset = !strncmp(b, "POST /ota-password ", 19);
 	/* these check the password themselves (once: a wrong one counts once) */
 	k = auth_of(c, he, !(pwset || !strncmp(b, "POST /login ", 11)));
-	if (!strncmp(b, "GET /login", 10) || !strncmp(b, "POST /login ", 11) || !strncmp(b, "GET /logout", 11)) return 0;
-	if (gAp && (pwpage || pwset)) return 0;                    /* the way back in */
-	if (k == AUTH_OK) return 0;
-	if (k == AUTH_CHANGE && (pwpage || pwset)) return 0;
-	if (pwset && otapw_is_set()) return 0;                     /* checks the current password itself */
 	{	/* a page (to be sent to the login), or data for a script? */
 		const char *e = strchr(b, ' ');
 		page = !strncmp(b, "GET ", 4) && strncmp(b, "GET /dp-", 8);
 		if (e) for (e++; *e && *e != ' ' && *e != '?'; e++) if (*e == '.') page = 0;   /* /x.txt, /x.js */
 	}
+	if (!otapw_is_set()) {	/* first start: only setting a password, no login */
+		if (pwpage || pwset) return 0;
+		if (page)
+			return sapp(o,0,max,"HTTP/1.0 302 Found\r\nLocation: /update\r\nConnection:close\r\n\r\n");
+		return resp_put(o, max, RESP("403 Forbidden", "Set a password first (/update)"));
+	}
+	if (!strncmp(b, "GET /login", 10) || !strncmp(b, "POST /login ", 11) || !strncmp(b, "GET /logout", 11)) return 0;
+	if (gAp && (pwpage || pwset)) return 0;                    /* the way back in */
+	if (k == AUTH_OK) return 0;
+	if (k == AUTH_CHANGE && (pwpage || pwset)) return 0;
+	if (pwset && otapw_is_set()) return 0;                     /* checks the current password itself */
 	if (page) {
 		n=sapp(o,n,max,"HTTP/1.0 302 Found\r\nLocation: ");
 		n=sapp(o,n,max,k == AUTH_CHANGE ? "/update" : "/login");

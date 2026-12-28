@@ -74,7 +74,7 @@ int auth_password(uint32_t ip, const char *pw, int n)
 	if (otapw_check(pw, n)) {
 		e = ip_find(ip, 0);
 		if (e) e->fails = 0;
-		return otapw_is_set() ? AUTH_OK : AUTH_CHANGE;
+		return AUTH_OK;
 	}
 	e = ip_find(ip, 1);
 	if (e->fails < 255) e->fails++;

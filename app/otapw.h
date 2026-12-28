@@ -5,7 +5,7 @@
 #define OTAPW_MIN 8
 #define OTAPW_MAX 32
 
-#define OTAPW_DEFAULT "4Heat"      /* opens only the password page, until an own one is set */
+#define OTAPW_DEFAULT "4Heat"      /* the old default: no longer valid, cannot be set */
 
 /* The password of the web pages, uploads and writes, in its own flash row as a
    salted SHA-256 (repeated OTAPW_ROUNDS times; guessing over the network is held back by the lockout, see auth.h). A password stored by 1.13 and
