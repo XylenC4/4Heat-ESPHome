@@ -769,7 +769,7 @@ void stove_link_init(void)
 /* ---------------- probe (branch probe-scan) ---------------- */
 static void probe_send(void)
 {
-	send_query(PROBE_LETTERS[s_pl], (uint32_t)s_pp * 1000u + s_ps, T_SCAN_WAIT);
+	send_query(g_probe_letters[s_pl], (uint32_t)s_pp * 1000u + s_ps, T_SCAN_WAIT);
 }
 
 static void probe_step(void)
@@ -787,7 +787,7 @@ static void probe_step(void)
 		s_ps = 0;
 		if (++s_pp >= PROBE_BLOCKS) {
 			s_pp = 0;
-			if (++s_pl >= sizeof(PROBE_LETTERS) - 1u || !g_probe_on) {
+			if (!g_probe_letters[++s_pl] || !g_probe_on) {
 				probe_end();
 				mb_log("probe: done");
 				go_poll();
@@ -804,10 +804,11 @@ static void probe_step(void)
 	probe_send();
 }
 
-int stove_link_probe(void)
+int stove_link_probe(const char *l, int n)
 {
+	int r;
 	if (g_link_state == LINK_SCAN || g_link_state == LINK_PROBE || s_in_write) return 0;
-	if (!probe_begin()) return 0;
+	if ((r = probe_begin(l, n)) <= 0) return r;
 	s_wait = 0;
 	s_pl = 0; s_pp = 0; s_ps = 0; s_brk = 0;
 	g_link_state = LINK_PROBE;

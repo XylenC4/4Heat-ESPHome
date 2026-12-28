@@ -52,6 +52,7 @@ typedef struct {
 	int32_t  list;             /* streamed text: next entry to send, -1 = none */
 	uint8_t  lkind;            /* which: LIST_* */
 	uint8_t  lhead;            /* 1 = header lines still to send */
+	int32_t  lend;             /* LIST_PROBE: stop before this entry */
 	uint32_t ota_total;
 	uint32_t ota_written;
 	uint32_t last;             /* ms of the last socket event (stale-slot reaper) */
@@ -475,28 +476,39 @@ static int page_stove_txt(char *b, int max)
    fills them in by the rule of ep_canon() / ep_value(). */
 #define LIST_WORK 512u         /* rows looked at per piece: keeps the main loop going */
 static int run_end(char *b, int n, int max, uint32_t key){ b[n++]='-'; n=iapp(b,n,max,(int)DP_ID(key)); b[n++]='\n'; return n; }
-/* /probe.txt: "#running;done;total;answers;area" then "query;answer frame" per answer */
-static int probe_fill(char *b, int max, int32_t *pos)
+/* /probe.txt[?from=N]: "#running;done;total;entries;area;letters", then per entry
+   "index;letter;first ID;last ID;answers;frame as text;frame in hex". With from=
+   at most PROBE_CHUNK entries. */
+#define PROBE_CHUNK 200
+static int probe_fill(cli_t *c, char *b, int max)
 {
+	static const char hx[] = "0123456789ABCDEF";
 	int n = 0, k;
-	uint32_t cnt = probe_count();
-	if (*pos == 0) {
-		n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nConnection:close\r\n\r\n#");
+	uint32_t cnt = probe_count(), i;
+	if (c->lhead) {
+		c->lhead = 0;
+		n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nCache-Control:no-store\r\nConnection:close\r\n\r\n#");
 		n=iapp(b,n,max,g_probe_on); b[n++]=';';
 		n=iapp(b,n,max,(int)g_probe_done); b[n++]=';';
 		n=iapp(b,n,max,(int)g_probe_total); b[n++]=';';
 		n=iapp(b,n,max,(int)cnt); b[n++]=';';
-		n=iapp(b,n,max,(int)probe_area()); b[n++]='\n';
+		n=iapp(b,n,max,(int)probe_area()); b[n++]=';';
+		n=sapp(b,n,max,g_probe_letters); b[n++]='\n';
 	}
-	for (; (uint32_t)*pos < cnt && n < max - 40; (*pos)++) {
-		probeent_t e = probe_get((uint32_t)*pos);
-		uint32_t x = e.id; char id[5];
-		for (k = 4; k >= 0; k--) { id[k] = (char)('0' + x % 10u); x /= 10u; }
-		b[n++] = (char)e.q; for (k = 0; k < 5; k++) b[n++] = id[k]; b[n++] = ';';
+	for (; (uint32_t)c->list < cnt && c->list < c->lend && n < max - 90; c->list++) {
+		probeent_t e = probe_get((uint32_t)c->list);
+		uint32_t v[2]; int j;
+		v[0] = e.id; v[1] = e.last;
+		n=iapp(b,n,max,(int)c->list); b[n++]=';'; b[n++]=(char)e.q; b[n++]=';';
+		for (j = 0; j < 2; j++) { uint32_t x = v[j]; for (k = 4; k >= 0; k--) { b[n+k] = (char)('0' + x % 10u); x /= 10u; } n += 5; b[n++]=';'; }
+		n=iapp(b,n,max,e.n); b[n++]=';';
 		for (k = 0; k < 18; k++) { char ch = e.raw[k]; b[n++] = (ch >= ' ' && ch < 0x7F && ch != ';') ? ch : '?'; }
+		b[n++]=';';
+		for (k = 0; k < 18; k++) { b[n++] = hx[(uint8_t)e.raw[k] >> 4]; b[n++] = hx[e.raw[k] & 15]; }
 		b[n++] = '\n';
 	}
-	if ((uint32_t)*pos >= cnt) *pos = -1;
+	i = (uint32_t)c->list;
+	if (i >= cnt || c->list >= c->lend) c->list = -1;
 	if (!n) b[n++] = '\n';
 	return n;
 }
@@ -509,7 +521,7 @@ static int list_fill(cli_t *c)
 	uint32_t run = 0;                         /* last key of the open range of repeats */
 	if (c->lkind == LIST_WLOG) return wifilog_fill(b, max, &c->list);
 	if (c->lkind == LIST_CHANGES) return ep_changes_fill(b, max, &c->list);
-	if (c->lkind == LIST_PROBE) return probe_fill(b, max, &c->list);
+	if (c->lkind == LIST_PROBE) return probe_fill(c, b, max);
 	if (c->list == 0 || c->lhead) {
 		c->lhead = 0;
 		n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nConnection:close\r\n\r\n#");
@@ -591,20 +603,43 @@ static int list_fill(cli_t *c)
 
 /* Probe page (branch probe-scan): start, progress, answers. */
 static const char PAGE_PROBE[] = HDR_HTML_S HEAD_S
-"<style>body{max-width:1050px}table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:3px 6px;border-bottom:1px solid #ddd;text-align:left}"
-".narrow{max-width:430px}.x{color:#c0392b;font-weight:600}small{color:#777}</style>"
-"<h2>4Heat probe scan</h2><p><small>Test firmware: asks every letter except B and J (those write) with IDs PP000-PP009, PP = 00-99, "
-"about 40 min. Every frame that comes back is kept in the other firmware slot; <a href=/probe.txt>/probe.txt</a> as text. "
-"Marked red: the answer is not the usual one (letter +1, same ID).</small></p>"
-"<div class=narrow><input type=password id=pw placeholder='upload password'><button id=go>Start probe</button></div><p id=s>loading...</p>"
-"<table><thead><tr><th>Query<th>Answer letter<th>Answer ID<th>Value</tr></thead><tbody id=t></tbody></table>"
-"<script>var T=document.getElementById('t'),S=document.getElementById('s');"
-"function load(){fetch('/probe.txt').then(r=>r.text()).then(x=>{var l=x.trim().split('\\n'),h=l.shift().slice(1).split(';');"
-"S.textContent=(h[0]=='1'?'Running: ':'Not running: ')+h[1]+' of '+h[2]+' asked, '+h[3]+' answers.';T.innerHTML='';"
-"l.forEach(r=>{var p=r.split(';'),q=p[0],a=p[1]||'',x=T.insertRow(),u=a[0]==String.fromCharCode(q.charCodeAt(0)+1)&&a.slice(1,6)==q.slice(1);"
-"[q,a[0],a.slice(1,6),a.slice(6)].forEach(v=>x.insertCell().textContent=v);if(!u)x.className='x'});"
-"if(h[0]=='1')setTimeout(load,1e4)}).catch(()=>setTimeout(load,5e3))}"
-"document.getElementById('go').onclick=()=>fetch('/probe-start',{method:'POST',headers:{'X-OTA-Password':document.getElementById('pw').value}}).then(r=>r.text()).then(t=>{S.textContent=t;setTimeout(load,2e3)});load()</script>";
+"<style>body{max-width:1100px}table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:3px 6px;border-bottom:1px solid #ddd;text-align:left;vertical-align:top}\n"
+"th{white-space:nowrap}td.h{font-family:monospace;font-size:12px;color:#555;word-break:break-all}.f{display:flex;gap:6px}.f button{background:#999}.f .on{background:#c0392b}small{color:#777}.x td{color:#c0392b}\n"
+".v{cursor:pointer;color:#999;padding:0 4px}.v.on{color:#c0392b}#m{position:absolute;background:#fff;border:1px solid #999;border-radius:7px;padding:8px;width:250px;box-shadow:0 3px 12px #0004}\n"
+"#m div{max-height:260px;overflow:auto}#m label{display:block;color:#222}#m label input{width:auto;margin:3px 6px 3px 0}#m .f button{padding:5px}#m p{margin:4px 0}</style>\n"
+"<h2>Probe scan</h2><p><small>Test firmware: asks the letters below (never B or J: those write) with IDs PP000&ndash;PP009, PP = 00&ndash;99, about 110 ms per ID.\n"
+"Every frame that comes back is kept in the other firmware slot; the same answer for the following IDs is one row (first&ndash;last ID, count).\n"
+"Red: not the usual answer (letter + 1 with the asked ID). <a href=/probe.txt>/probe.txt</a> as text.</small></p>\n"
+"<p id=i>Loading&hellip;</p><div class=f><input id=l placeholder=Letters><input type=password id=pw placeholder='Upload password'><button class=on id=go>Start probe</button></div><p id=s></p>\n"
+"<table><thead><tr><th>Query<span class=v>&#9662;</span><th>IDs<span class=v>&#9662;</span><th>Count<span class=v>&#9662;</span><th>Answer<span class=v>&#9662;</span><th>Answer ID<span class=v>&#9662;</span><th>Value<span class=v>&#9662;</span><th>Hex<span class=v>&#9662;</span><th>Kind<span class=v>&#9662;</span></thead><tbody id=t></tbody></table>\n"
+"<p><a href='/datapoints'>Datapoints</a> &middot; <a href='/'>&larr; Back</a></p><div id=m hidden></div>\n"
+"<script>\n"
+"var $=x=>document.getElementById(x),R=[],S=[],X={},N=0,busy=0,lt=0;\n"
+"function cv(r,c){return r[c]}\n"
+"function parse(l){var p=l.split(';'),q=p[1],a=p[5]||'',f=p[2],e=p[3],u=a[0]==String.fromCharCode(q.charCodeAt(0)+1)&&a.slice(1,6)==e;\n"
+"return [q+f,f==e?f:f+'\\u2013'+e,p[4],a[0]||'',a.slice(1,6),a.slice(6),p[6]||'',u?'usual':'other',+p[0]]}\n"
+"function pass(r,w){for(var c in X)if(c!=w){var x=(r[c]||'').toLowerCase();if(!x.includes(X[c].q)||X[c].s.has(r[c])!=X[c].i)return 0}return 1}\n"
+"function tr(r){var o=document.createElement('tr');r.slice(0,8).forEach((v,c)=>{var d=o.insertCell();d.textContent=v;if(c==6)d.className='h'});if(r[7]!='usual')o.className='x';return o}\n"
+"function draw(){var b=$('t'),f=document.createDocumentFragment(),n=0;R.forEach(r=>{if(pass(r,-1)){f.append(tr(r));n++}});b.replaceChildren(f);info(n)}\n"
+"function info(n){if(n==null)n=$('t').rows.length;$('i').textContent=(S[0]=='1'?'Running: '+S[1]+' of '+S[2]+' IDs asked, letters '+S[5]+'. ':'Not running'+(S[2]>0?' ('+S[1]+' of '+S[2]+' asked, letters '+S[5]+')':'')+'. ')+(N<S[3]?'Loading\\u2026 ':'')+n+' of '+R.length+' rows shown.'}\n"
+"async function load(){if(busy)return;busy=1;try{for(;;){var from=Math.max(0,Math.min(N,(S[3]||0)-(S[0]=='1'?1:0))),x=await(await fetch('/probe.txt?from='+from,{signal:AbortSignal.timeout(8e3)})).text(),l=x.trim().split('\\n');\n"
+"S=l.shift().slice(1).split(';');if(!$('l').value)$('l').value=S[5];if(+S[3]<R.length){R=[];N=0;continue}\n"
+"var add=l.filter(y=>y.includes(';')).map(parse);add.forEach(r=>{R[r[8]]=r});N=Math.max(N,from+add.length);if(+S[3]<N)N=+S[3];\n"
+"draw();if(N>=+S[3])break}}catch(e){$('s').textContent='Load failed: '+e.message}busy=0;clearTimeout(lt);lt=setTimeout(load,S[0]=='1'?5e3:6e4)}\n"
+"function mark(){document.querySelectorAll('.v').forEach((e,c)=>e.classList.toggle('on',c in X))}\n"
+"function menu(c,h){var m=$('m'),x=X[c]||{q:'',s:new Set(),i:0},E=(t,p,k)=>{var e=document.createElement(t);if(k)e.textContent=k;p.append(e);return e},t,b,l,\n"
+"up=()=>{if(x.q||x.i||x.s.size)X[c]=x;else delete X[c];mark();draw()},\n"
+"ls=()=>{var a=[...new Set(R.filter(r=>pass(r,c)).map(r=>r[c]))].filter(v=>(v||'').toLowerCase().includes(x.q)).sort((a,b)=>a.localeCompare(b,'en',{numeric:true}));l.replaceChildren();\n"
+"a.slice(0,300).forEach(v=>{var g=E('label',l),k=E('input',g);k.type='checkbox';k.checked=x.s.has(v)==x.i;g.append(v||'(empty)');k.onchange=()=>{if(k.checked==x.i)x.s.add(v);else x.s.delete(v);up()}});if(a.length>300)E('small',l,(a.length-300)+' more: use the search')};\n"
+"m.replaceChildren();t=E('input',m);t.placeholder='Contains';t.value=x.q;t.oninput=()=>{x.q=t.value.toLowerCase();ls();up()};b=E('p',m);b.className='f';\n"
+"[['All',0],['None',1],['Clear',2]].forEach(k=>E('button',b,k[0]).onclick=()=>{x.i=k[1]&1;x.s.clear();if(k[1]>1)x.q=t.value='';ls();up()});l=E('div',m);ls();\n"
+"var g=h.getBoundingClientRect();m.style.left=Math.min(g.left+scrollX,innerWidth-280)+'px';m.style.top=(g.bottom+scrollY)+'px';m.hidden=0;t.focus()}\n"
+"document.querySelectorAll('.v').forEach((e,c)=>e.onclick=v=>{v.stopPropagation();if(!$('m').hidden&&$('m').c==c)return $('m').hidden=1;$('m').c=c;menu(c,e)});\n"
+"document.onclick=e=>{if(!$('m').contains(e.target))$('m').hidden=1};\n"
+"$('go').onclick=async()=>{if(S[0]=='1'&&!confirm('A probe is running. Start a new one? The answers so far are erased.'))return;if(S[0]!='1'&&+S[3]&&!confirm('Start a new probe? The '+S[3]+' rows shown are erased.'))return;\n"
+"try{var r=await fetch('/probe-start',{method:'POST',headers:{'X-OTA-Password':$('pw').value,'X-Letters':$('l').value.toUpperCase().replace(/[^A-Z]/g,'')}});$('s').textContent=await r.text();if(r.ok){R=[];N=0;S=[];draw();setTimeout(load,1500)}}catch(e){$('s').textContent='Failed: '+e.message}};\n"
+"load()\n"
+"</script>\n";
 
 /* Sent straight from flash (tx_start_p): too big for the buffer. */
 static const char PAGE_DATAPOINTS[] = HDR_HTML_S HEAD_S
@@ -918,15 +953,21 @@ static void handle_request(cli_t *c)
 		c->list = 0;
 		n = list_fill(c);
 	} else if (!strncmp(c->buf, "GET /probe.txt", 14)) {
-		c->list = 0; c->lkind = LIST_PROBE;
+		c->list = 0; c->lkind = LIST_PROBE; c->lhead = 1; c->lend = 0x7FFFFFFF;
+		if (!strncmp(c->buf + 14, "?from=", 6)) {      /* one chunk from this entry */
+			const char *p = c->buf + 20;
+			while (*p >= '0' && *p <= '9' && c->list < 100000) c->list = c->list * 10 + (*p++ - '0');
+			c->lend = c->list + PROBE_CHUNK;
+		}
 		n = list_fill(c);
 	} else if (!strncmp(c->buf, "GET /probe", 10)) {
 		tx_start_p(c, PAGE_PROBE, sizeof(PAGE_PROBE) - 1);
 		return;
 	} else if (!gAp && !strncmp(c->buf, "POST /probe-start", 17)) {
-		const char *pw; int pn = hdr_str(c->buf, he, "X-OTA-Password", &pw);
+		const char *pw, *l; int pn = hdr_str(c->buf, he, "X-OTA-Password", &pw), ln = hdr_str(c->buf, he, "X-Letters", &l), k;
 		n = resp_put(c->buf, sizeof(c->buf), !otapw_check(pw, pn) ? RESP("401 Unauthorized", "Refused: wrong or missing upload password")
-		             : stove_link_probe() ? RESP("200 OK", "Probe started") : RESP("409 Conflict", "Busy: discovery, probe or upload running"));
+		             : (k = ln > 0 ? stove_link_probe(l, ln) : stove_link_probe(PROBE_DEFAULT, sizeof(PROBE_DEFAULT) - 1)) > 0 ? RESP("200 OK", "Probe started")
+		             : k < 0 ? RESP("400 Bad Request", "Letters: only " PROBE_ALLOWED " (B and J write)") : RESP("409 Conflict", "Busy: discovery, probe or upload running"));
 	} else if (!strncmp(c->buf, "GET /changes.txt", 16)) {
 		c->list = 0; c->lkind = LIST_CHANGES;
 		n = list_fill(c);
