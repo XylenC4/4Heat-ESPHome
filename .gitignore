@@ -6,3 +6,4 @@
 *.map
 *.bin
 __pycache__/
+app/pages.h

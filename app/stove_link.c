@@ -777,7 +777,7 @@ void stove_link_init(void)
 	go_wait(T_BOOT);
 }
 
-/* ---------------- probe (branch probe-scan) ---------------- */
+/* ---------------- probe (/probe) ---------------- */
 static void probe_send(void)
 {
 	send_query(g_probe_letters[s_pl], s_pid, T_SCAN_WAIT);
@@ -814,7 +814,7 @@ static void probe_step(void)
 	probe_send();
 }
 
-/* ---------------- listen mode (branch probe-scan) ---------------- */
+/* ---------------- listen mode (/sniff) ---------------- */
 static void set_baud(uint32_t b)
 {
 	s_baud_reg = (uint16_t)(65536u - (b * 16384u + 62500u) / 125000u);   /* 65536 * 16 * b / 8 MHz, b <= 250000 */

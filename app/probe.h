@@ -2,7 +2,7 @@
 #define PROBE_H
 #include <stdint.h>
 
-/* Test firmware (branch probe-scan): asks the chosen letters with the first ten
+/* Probe (/probe): asks the chosen letters with the first ten
    IDs of every thousand (00000-00009, 01000-01009 ... 99000-99009), or every
    ID of a range, and keeps
    every frame that comes back, raw, in the other firmware slot (95 KB).
@@ -13,7 +13,9 @@
    The other slot is marked invalid first, so 5 presses of the reset button
    cannot start what is written there; the next upload replaces it. */
 #define PROBE_ALLOWED "ACDEFGHIKLMNOPQRSTUVWXYZ"
-#define PROBE_DEFAULT "CDEFGHIKLMNOPQRSTUVWXYZ"
+#define PROBE_DEFAULT "ACEGIRT"        /* the letters known to only read; others can CHANGE
+                                         settings (a probe with all letters set 15 settings of a
+                                         Clima600 to -256, most likely letter N) */
 #define PROBE_PER     10u            /* IDs per thousand */
 #define PROBE_BLOCKS  100u           /* thousands: 00 .. 99 */
 #define PROBE_PATTERN 0xFFFFFFFFu    /* g_probe_to: no range, the PP000-PP009 pattern */
@@ -41,7 +43,7 @@ probeent_t probe_get(uint32_t i);
 uint32_t   probe_area(void);         /* flash address of the entries */
 
 
-/* ---- listen mode (branch probe-scan): every byte the controller sends, nothing sent ----
+/* ---- listen mode (/sniff): every byte the controller sends, nothing sent ----
    Kept in the same area as the probe answers (which it replaces): 4 bytes per byte
    received, entry 0 holds the baud rate. */
 typedef struct { uint16_t dt; uint8_t c, f; } sniffent_t;  /* ms since the byte before, byte, flags */

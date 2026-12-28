@@ -263,7 +263,7 @@ int main(void)
 	nvm_init();
 	scanlog_init();           /* list of the last discovery */
 	textlog_init();           /* its text answers (identity letters) */
-	probe_init();             /* probe-scan branch: answers of a previous probe */
+	probe_init();             /* answers of a previous probe or listen run */
 	ep_init();                /* their repeats and change log */
 	dpname_move();
 	dpname_init();

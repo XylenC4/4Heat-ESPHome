@@ -56,7 +56,7 @@ void stove_link_rescan(void);      /* forget nothing yet; rediscover now */
 int  stove_link_sniff(uint32_t baud, uint32_t seconds);   /* listen only: 0 = busy, -1 = bad values */
 void stove_link_sniff_stop(void);
 uint32_t stove_link_sniff_left(void);
-int  stove_link_probe(const char *letters, int n, uint32_t from, uint32_t to);   /* to = PROBE_PATTERN: PP000-PP009 */   /* probe-scan branch: 0 = busy, -1 = bad letters */
+int  stove_link_probe(const char *letters, int n, uint32_t from, uint32_t to);   /* to = PROBE_PATTERN: PP000-PP009 */
 
 /* Queue a write; it goes out between queries, is retried 3x and the board's
    echo updates the value. Allowed: 'B' + a discovered read/write parameter

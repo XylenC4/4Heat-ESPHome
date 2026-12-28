@@ -85,12 +85,23 @@ local, cloud-free setup experience, over-the-air updates, and a native
   On its own the link only sends **read** queries (`A` read/write datapoint,
   `I` read-only datapoint, `C` board identity); `B`/`J` frames write to the
   stove and are sent only on an explicit command from Home Assistant.
-- **Probe scan (test firmware, branch `probe-scan` only)** — `/probe` asks
-  every letter except `B` and `J` (those write) with the IDs `PP000`–`PP009`
-  (PP = 00–99), 24,000 queries, and keeps every frame that comes back, raw, in
-  the other firmware slot. That slot is marked invalid first, and the next
-  upload overwrites it. Start it with the upload password; `/probe.txt` lists the
-  answers. Answers that are not the usual one (letter + 1, same ID) are marked.
+- **Probe scan** (`/probe`, for research) — asks the chosen letters (never `B`
+  or `J`: those write) with the IDs `PP000`–`PP009` (PP = 00–99) or with every
+  ID of a range, and keeps every frame that comes back in the other firmware
+  slot (marked invalid first; the next upload overwrites it). The same answer for
+  the following IDs is one row with first and last ID and a count; the page shows
+  each frame as text and hex, updates while the probe runs and has the column
+  filters of `/datapoints`. Started with the upload password; `/probe.txt` as text.
+  **Only the default letters `ACEGIRT` are known to just read.** Other letters
+  can change settings: a probe with all letters once set 15 settings of a
+  Clima600 to −256 (most likely letter `N`, not reproducible on purpose). The
+  page asks before it sends other letters; save all settings on `/datapoints`
+  first and compare them afterwards with *Restore settings from a file*.
+- **Listen mode** (`/sniff`, for research) — the module sends nothing and records
+  every byte the controller sends (with time and UART errors) at a chosen baud
+  rate, for example while the controller is switched off and on. Kept in the
+  other firmware slot as well; `/sniff.txt` as text. A Clima600 sends only ten
+  0.5 ms pulses when it starts, no data.
 - **Runtime datapoint discovery** — like the original module, nothing about the
   stove is hardcoded. The board is identified first; on a board seen for the
   first time every ID in A20000–21999 and I20000–21999 / 30000–30999 /
@@ -243,6 +254,7 @@ Requires `arm-none-eabi-gcc`.
 tools/fetch_driver.sh          # fetch the ATWINC host driver (Arduino WiFi101) into vendor/
 ./build_boot.sh                # -> images/boot.bin   (bootloader @ 0x00000)
 ./build.sh                     # -> build/fw.bin      (application for both slots, needs python3)
+                               #    app/www/*.html are gzip-compressed into app/pages.h first
 ```
 
 ## Flash (SWD)

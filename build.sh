@@ -4,7 +4,7 @@ set -e
 cd "$(dirname "$0")"
 VEND=vendor/WiFi101/src
 OUT=build
-python3 "$(dirname "$0")/tools/mkpages.py"   # branch probe-scan: gzip test pages
+python3 "$(dirname "$0")/tools/mkpages.py"   # app/www -> app/pages.h (gzip)
 rm -rf "$OUT"; mkdir -p "$OUT"
 
 CC=arm-none-eabi-gcc
