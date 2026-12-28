@@ -50,6 +50,7 @@ int  stove_link_readonly(void);    /* this board is only read: every write is re
    3 firmware code, 4 firmware date; "" = not answered */
 #define BOARD_INFOS 5
 const char *stove_link_info(int i);
+int stove_link_info_unconfirmed(int i);   /* 1: from an answer with another ID */
 int  stove_parse_val(const char *val12, int32_t *out);   /* 0 = not a number */
 int  stove_decode(uint32_t key, const char *val12, int32_t *out);
 void stove_link_rescan(void);      /* forget nothing yet; rediscover now */

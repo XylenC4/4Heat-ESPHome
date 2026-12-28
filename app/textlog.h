@@ -6,7 +6,7 @@
 /* Answers to the identity letters (C, E, G, R, T -> D, F, H, S, U) found by a
    discovery: 12-character texts, not numbers, so they do not fit the packed
    discovery list. Kept in their own two flash rows (TEXTLOG_BASE), up to
-   TL_MAX; shown at the end of the datapoint list, never offered to Home
+   TL_MAX (a text repeated by the same letter is kept once); shown at the end of the datapoint list, never offered to Home
    Assistant (stove_parse_key takes only B and J). */
 #define TL_MAX 31
 

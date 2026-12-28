@@ -71,6 +71,7 @@ static uint32_t s_ident;            /* identity from the current IDENT (0 = none
 static uint8_t  s_tries;
 static char     s_info[BOARD_INFOS][13];   /* identification texts */
 static uint8_t  s_info_i;           /* text being asked for, 0 = the identity */
+static uint8_t  s_info_alt;         /* bit i: info i came from an answer with another ID (unconfirmed) */
 static uint32_t s_info_for;         /* board they belong to */
 
 /* outstanding query */
@@ -175,6 +176,16 @@ static void on_frame(const uint8_t *f)
 		}
 		return;
 	}
+	/* The Clima600 answers G10000 with H10102 (first digit kept, then 0102,
+	   value 0): take the four digits as the revision, marked unconfirmed. */
+	if (s_wait && g_link_state == LINK_IDENT && s_info_i == 2 && s_q_letter == 'G' && f[0] == 'H'
+	    && id != s_q_id && id / 10000u == s_q_id / 10000u) {
+		memset(s_r_val, 0, sizeof(s_r_val));
+		memcpy(s_r_val, f + 2, 4);
+		s_info_alt |= 1u << 2;
+		s_got = 1;
+		return;
+	}
 	if (s_wait && f[0] == s_q_letter + 1 && id == s_q_id) {
 		memcpy(s_r_val, f + 6, 12);
 		s_got = 1;
@@ -270,7 +281,7 @@ static void sim_tick(void) { }
 #define SIM_MAX 48
 static uint32_t s_sim_key[SIM_MAX];
 static char     s_sim_val[SIM_MAX][12];
-static uint8_t  s_sim_n, s_sim_off, s_sim_all, s_sim_noident = 1;
+static uint8_t  s_sim_n, s_sim_off, s_sim_all, s_sim_noident = 1, s_sim_clima;
 static uint32_t s_sim_writes;      /* B/J frames received (writes) */
 static uint32_t s_sim_badq;        /* queries with a non-zero value (must stay 0) */
 static uint32_t s_sim_lastw;       /* id of the last write */
@@ -318,8 +329,10 @@ static void tx_frame(const char *f)
 	memcpy(s_sim_out + 1, f, 18);
 	s_sim_out[1] = (uint8_t)(f[0] + 1);
 	if (f[0] == 'C') {
-		if (s_sim_noident || id != 10000) return;
+		if (s_sim_noident || (id != 10000 && !s_sim_clima)) return;   /* a Clima600 ignores the ID */
 		memcpy(s_sim_out + 7, s_sim_ident, 12);
+	} else if (f[0] == 'G' && s_sim_clima) {               /* H, first digit, 0102, value 0 */
+		memcpy(s_sim_out + 3, "0102000000000000", 16);
 	} else if (s_sim_all) {
 		memcpy(s_sim_out + 7, "000000000042", 12);
 	} else {
@@ -350,6 +363,7 @@ int stove_sim_config(const char *b, int len)
 	if (len >= 3 && !memcmp(b, "OFF", 3)) { s_sim_off = 1; return 0; }
 	if (len >= 2 && !memcmp(b, "ON", 2))  { s_sim_off = 0; return 0; }
 	if (len >= 3 && !memcmp(b, "ALL", 3)) { s_sim_all = 1; s_sim_off = 0; return 0; }
+	if (len >= 8 && !memcmp(b, "CLIMA600", 8)) { s_sim_clima = 1; return 0; }   /* answers C and G like one */
 	if (len >= 7 && !memcmp(b, "IDENT -", 7)) { s_sim_noident = 1; return 0; }
 	if (len >= 18 && !memcmp(b, "IDENT ", 6)) { memcpy(s_sim_ident, b + 6, 12); s_sim_noident = 0; return 0; }
 	s_sim_all = 0;
@@ -737,6 +751,7 @@ static void poll_step(void)
 uint32_t stove_link_board(void) { return s_ident ? s_ident : stove_ident(); }
 int stove_link_readonly(void) { return s_ident == BOARD_CLIMA600 || stove_ident() == BOARD_CLIMA600; }
 const char *stove_link_info(int i) { return s_info[i]; }
+int stove_link_info_unconfirmed(int i) { return s_info_alt >> i & 1; }
 
 static void info_query(void)
 {
@@ -760,6 +775,7 @@ static void ident_step(void)
 		s_ident = fnv1a(s_r_val, 12);
 		if (s_ident == s_info_for) { after_ident(); return; }
 		memset(s_info, 0, sizeof(s_info));
+		s_info_alt = 0;
 		memcpy(s_info[0], s_r_val, 12);
 		s_tries = 0; s_info_i = 1;
 		info_query();

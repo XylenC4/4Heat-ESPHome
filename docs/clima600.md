@@ -18,6 +18,21 @@ from Home Assistant. Single settings can still be written on
 Names marked "(unconfirmed)" fit the controller's display, but not only at this
 place. All other endpoints keep their raw names.
 
+## Identification
+
+| Field | Shown | Why |
+|-------|-------|-----|
+| product | `SYEVO0000552` | answer to `C` |
+| version | 1 | answer to `E` |
+| revision | 0102 (unconfirmed) | it answers `G10000` with `H10102`: the first digit of the ID, then `0102`, value 0; the meaning of `0102` is not confirmed |
+| firmware, date | not reported | it never answers `R` or `T` |
+
+It shows its firmware (e.g. `FTC1009000005.1.6`) only on its own display at
+start-up; this code was not found in anything it answered over the serial link.
+
+It answers `C` the same for every ID; the discovery keeps such a repeated text
+once, see [Datapoints](datapoints.md#discovery).
+
 ## Relay outputs
 
 `J30016` holds the relay outputs as bits. They are listed as `J30016.0`–

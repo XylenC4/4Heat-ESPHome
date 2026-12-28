@@ -26,7 +26,10 @@ void textlog_begin(void) { s_n = 0; s_active = 1; }
 
 void textlog_add(uint32_t key, const char *val12)
 {
+	int i;
 	if (!s_active || s_n >= TL_MAX) return;
+	for (i = 0; i < s_n; i++)               /* e.g. C ignores the ID: 1000 times the same text */
+		if ((s_e[i].key >> 24) == (key >> 24) && !memcmp(s_e[i].val, val12, 12)) return;
 	s_e[s_n].key = key;
 	memcpy(s_e[s_n].val, val12, 12);
 	s_n++;

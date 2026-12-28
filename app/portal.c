@@ -396,7 +396,7 @@ static int info_app(char *b, int n, int max, int i)
 {
 	const char *t = stove_link_info(i);
 	if (!*t) return sapp(b,n,max,"?");
-	while (*t == '0' && t[1]) t++;
+	if (!stove_link_info_unconfirmed(i)) while (*t == '0' && t[1]) t++;   /* 0102 stays 0102 */
 	for (; *t && n < max-1; t++)
 		b[n++] = (*t>='0'&&*t<='9')||(*t>='A'&&*t<='Z')||(*t>='a'&&*t<='z')||*t=='.'||*t=='-'||*t=='/'||*t==':' ? *t : '_';
 	b[n] = 0;
@@ -436,7 +436,11 @@ static int page_status(char *b, int max)
 		for (i=0;i<BOARD_INFOS;i++) {
 			if (i) n=sapp(b,n,max,", ");
 			n=sapp(b,n,max,k_infos[i]); n=sapp(b,n,max," ");
-			n=info_app(b,n,max,i);
+			if (!*stove_link_info(i)) n=sapp(b,n,max,"not reported");
+			else {
+				n=info_app(b,n,max,i);
+				if (stove_link_info_unconfirmed(i)) n=sapp(b,n,max," (unconfirmed)");
+			}
 		}
 	}
 	n=sapp(b,n,max,"</p><p>Home Assistant (ESPHome API): ");

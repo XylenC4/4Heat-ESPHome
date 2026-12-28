@@ -6,7 +6,9 @@
 
 - link state;
 - the controller's product code, version, revision, firmware code and date
-  (`?` = not answered);
+  (*not reported* = the controller does not answer it; *unconfirmed* = taken
+  from an answer that does not match the question exactly); `/stove.txt` shows
+  `?` for those it does not answer;
 - whether Home Assistant is connected;
 - a *Rediscover stove datapoints* button;
 - links to *All datapoints*, *Wi-Fi*, *Firmware update* and *Log out*;

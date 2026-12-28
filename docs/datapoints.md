@@ -50,7 +50,8 @@ Like the original module, nothing about the stove is hardcoded.
    value. The table fills as the data arrive, also during the discovery.
 
 - Answers to the identity letters (`D`/`F`/`H`/`S`/`U`) are text, kept in their
-  own list at the end and never offered to Home Assistant.
+  own list at the end (up to 31; a text repeated by the same letter only once)
+  and never offered to Home Assistant.
 - IDs that only repeat another one are left out.
 - On a board that is only read ([Clima600](clima600.md)), so are unnamed settings
   and unnamed values that are 0 and never changed.
