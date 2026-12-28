@@ -4,7 +4,10 @@
 # After the ESP32 boots or the module is reset:
 #   1. open the access point "4Heat-swd" (no password, 192.168.4.1);
 #   2. serve a small HTTP API on port 80 for WINDOW_S seconds, kept open while
-#      it is being used and while a device is connected to the access point;
+#      it is being used, while a device is connected to the access point and
+#      while debugging (a CMSIS-DAP session, or the module's core stopped);
+#      while the connection log is on (connlog.py, the default), the ESP32
+#      stays awake with everything on, as long as it has power;
 #   3. switch Wi-Fi off, release the SWD lines and deep sleep until the module
 #      is reset by its button or power (swd_sleep.py, noticed within ~10 s).
 #
@@ -12,10 +15,14 @@
 # a request, SWDIO, SWCLK and nRESET are inputs without pulls, the same as
 # nothing being connected.
 #
-# Every request needs ?key=4Heat (KEY below).
+# Every request needs ?key=<password>: 4Heat (KEY below) until it is changed on
+# the page (POST /password, 8 to 32 characters, kept in key.cfg). The debugger
+# port only takes a device that sent the right password in the last 10 min.
 #
 #   GET  /  and /log.txt              connection log of the module (connlog.py),
-#                                     the only pages without the key
+#   POST /logging?on=1|0              logging on or off (with logging off the window
+#                                     rules above apply again)
+#   POST /password                    body old=..&new=..: change it (old one needed)
 #   GET  /status                      target IDs, firmware mailbox, time left
 #   GET  /read?addr=0&len=0x40000     raw memory/flash read (default: whole flash)
 #   POST /flash?addr=0x2000           write the request body to flash, verify, reset
@@ -46,10 +53,62 @@ import connlog
 WINDOW_S = 300           # window after boot
 EXTEND_S = 120           # each request keeps the window open at least this long
 STATION_S = 30           # a connected device keeps it open; this long after it left
+LONELY_S = 600           # a stopped core with nobody on the access point: resumed after this
 AP_SSID = '4Heat-swd'
 FLASH_SIZE = 0x40000
 MB = 0x20007C00          # debug mailbox, see app/dbg.h
-KEY = '4Heat'
+KEY = '4Heat'            # default password
+KEY_FILE = 'key.cfg'
+DAP_AUTH_S = 600         # debugger port: open for a device this long after its last right password
+AUTH = {}                # device IP -> ticks of its last request with the right password
+
+
+def get_key():
+    try:
+        with open(KEY_FILE) as f:
+            k = f.read().strip()
+        if key_ok(k):
+            return k
+    except OSError:
+        pass
+    return KEY
+
+
+def key_ok(k):
+    """Like the module's upload password: 8 to 32 letters, digits or symbols, no spaces."""
+    return 8 <= len(k) <= 32 and all(0x21 <= ord(ch) <= 0x7E for ch in k)
+
+
+def unquote(v):
+    v = v.replace('+', ' ')
+    out = bytearray()
+    i = 0
+    b = v.encode()
+    while i < len(b):
+        if b[i] == 0x25 and i + 2 < len(b):
+            try:
+                out.append(int(b[i + 1:i + 3], 16))
+                i += 3
+                continue
+            except ValueError:
+                pass
+        out.append(b[i])
+        i += 1
+    return out.decode()
+
+
+def form(text):
+    q = {}
+    for kv in text.split('&'):
+        if kv:
+            k, _, v = kv.partition('=')
+            q[unquote(k)] = unquote(v)
+    return q
+
+
+def dap_allowed(ip):
+    t = AUTH.get(ip)
+    return t is not None and time.ticks_diff(time.ticks_ms(), t) < DAP_AUTH_S * 1000
 HALT_MAX_S = 60          # a /halt resumes by itself after this long
 
 
@@ -124,7 +183,8 @@ WOKE = ''
 
 
 def status_text(left_s):
-    lines = ['4heat-swd: window closes in %d s (started by: %s)' % (left_s, WOKE)]
+    lines = ['4heat-swd: window closes in %d s (started by: %s)' % (left_s, WOKE) if left_s > 0 else
+             '4heat-swd: stays on while logging is on (started by: %s)' % WOKE]
     s = sf.attach(halt=False)
     try:
         a, idc = s.xfer(0, 1, 0)
@@ -366,7 +426,7 @@ def do_put(c, q, hdrs):
                   'POST /restart to load it\n' % (name, done, crc & 0xFFFFFFFF, name))
 
 
-def handle(c, key, left_s):
+def handle(c, key, left_s, ip=None):
     """Serve one request. Returns True to end the window."""
     global HALTED_AT
     line = c.readline()
@@ -384,25 +444,49 @@ def handle(c, key, left_s):
             break
         k, _, v = h.decode().partition(':')
         hdrs[k.strip().lower()] = v.strip()
+    c.settimeout(30)                    # the request is there: bodies (uploads) may take longer
     path, _, qs = target.partition('?')
+    if method == 'POST' and path == '/password':
+        n = int(hdrs.get('content-length', '0') or 0)
+        if n > 512:
+            drain(c, hdrs)
+            return reply(c, 413, 'too long\n')
+        f = form(c.read(n).decode() if n else '')
+        if f.get('old') != get_key():
+            log('password change refused: wrong current password')
+            return reply(c, 403, 'Refused: the current password is wrong.')
+        new = f.get('new', '')
+        if not key_ok(new):
+            return reply(c, 400, 'Refused: 8 to 32 letters, digits or symbols, no spaces.')
+        with open(KEY_FILE, 'w') as fh:
+            fh.write(new)
+        AUTH.clear()
+        log('password changed')
+        return reply(c, 200, 'Saved. Use the new password from now on.')
     if method == 'GET' and path in ('/', '/log.txt'):
         if path == '/':
             return reply(c, 200, connlog.PAGE, 'text/html')
-        parts = [p.encode() for p in connlog.text()]       # line by line: no big buffer
+        parts = [p.encode() for p in connlog.text(get_key() == KEY)]       # line by line: no big buffer
         reply(c, 200, b'', 'text/plain', sum(len(p) for p in parts))
         for p in parts:
             c.write(p)
         return False
-    q = {}
-    for kv in qs.split('&'):
-        if kv:
-            k, _, v = kv.partition('=')
-            q[k] = v
-    if key and q.get('key') != key:
+    q = form(qs)
+    key = get_key()
+    if q.get('key') == key and ip:
+        AUTH[ip] = time.ticks_ms()
+    if q.get('key') != key:
         drain(c, hdrs)
         reply(c, 403, 'missing or wrong key\n')
         return False
     log(method, path)
+    if method == 'POST' and path == '/logging':
+        drain(c, hdrs)
+        on = q.get('on') != '0'
+        connlog.set_enabled(on)
+        log('logging', 'on' if on else 'off')
+        return reply(c, 200, 'Logging on: the ESP32 stays awake, everything on.' if on else
+                     'Logging off: the ESP32 sleeps when its 5-minute window is over, until the module is reset.')
     if path == '/status' and method == 'GET':
         reply(c, 200, status_text(left_s))
     elif path == '/read' and method == 'GET':
@@ -422,6 +506,9 @@ def handle(c, key, left_s):
         if method != 'POST':
             return reply(c, 405, 'use POST\n')
         do_resume()
+        if connlog.enabled():
+            reply(c, 200, 'core resumed; logging is on, so everything stays on (switch logging off to close)\n')
+            return False
         reply(c, 200, 'window closed, Wi-Fi off until the module is reset\n')
         return True
     elif path in ('/put', '/restart'):
@@ -464,6 +551,22 @@ def stations():
         return None
 
 
+def core_halted():
+    """Is the module's core stopped (debugger, breakpoint or /halt)? None if unknown.
+    Reads one register over SWD; never touches nRESET."""
+    try:
+        s = d.SWD(d.CLK, d.DIO)
+        d.init(s)
+        sf.apw(s, sf.CSW, 0x23000012)
+        v = sf.mem_rd(s, sf.DHCSR)
+        return None if v is None else bool((v >> 17) & 1)
+    except Exception:
+        return None
+    finally:
+        for p in (d.CLK, d.DIO):
+            Pin(p, Pin.IN, None)
+
+
 def later(deadline, secs):
     t = time.ticks_add(time.ticks_ms(), secs * 1000)
     return t if time.ticks_diff(t, deadline) > 0 else deadline
@@ -473,14 +576,23 @@ def serve(key, boot_ms):
     global HALTED_AT
     deadline = time.ticks_add(boot_ms, WINDOW_S * 1000)
     seen = 0
-    logged = time.ticks_ms()
+    logged = checked = lonely = time.ticks_ms()
+    halted = False
     srv = listener(80)
     dap = listener(cmsis_dap.PORT)
     poll = select.poll()
     poll.register(srv, select.POLLIN)
     poll.register(dap, select.POLLIN)
+    was_api = True
     try:
-        while time.ticks_diff(deadline, time.ticks_ms()) > 0:
+        while True:
+            on = connlog.enabled()
+            api = on or time.ticks_diff(deadline, time.ticks_ms()) > 0
+            if api != was_api:
+                log('window open' if api else 'window closed')
+                was_api = api
+            if not api:
+                break
             if HALTED_AT is not None and time.ticks_diff(time.ticks_ms(), HALTED_AT) > HALT_MAX_S * 1000:
                 log('halted for %d s, resuming the core' % HALT_MAX_S)
                 try:
@@ -489,10 +601,31 @@ def serve(key, boot_ms):
                     log('resume failed:', e)
             if time.ticks_diff(time.ticks_ms(), logged) >= 10000:
                 logged = time.ticks_ms()
-                connlog.tick()
+                if connlog.enabled():
+                    connlog.tick()
             n = stations()
-            if n:
+            if n and api:
                 deadline = later(deadline, STATION_S)
+            if time.ticks_diff(time.ticks_ms(), checked) >= 2000:
+                # Debugging is active while the core is stopped: keep the window open.
+                # Nobody on the access point for LONELY_S: nobody can be debugging, resume.
+                checked = time.ticks_ms()
+                h = core_halted()
+                if h is not None and h != halted:
+                    log('module core stopped: window stays open' if h else 'module core runs again')
+                    halted = h
+                if not halted or n:
+                    lonely = checked
+                if halted and time.ticks_diff(checked, lonely) >= LONELY_S * 1000:
+                    log('core stopped with nobody connected for %d s: resuming' % LONELY_S)
+                    try:
+                        do_resume()
+                    except Exception as e:
+                        log('resume failed:', e)
+                    halted = False
+                    lonely = checked
+                if halted and api:
+                    deadline = later(deadline, STATION_S)
             if n is not None and n != seen:
                 log('devices on the access point: %d' % n)
                 seen = n
@@ -501,11 +634,17 @@ def serve(key, boot_ms):
                 continue
             sock = ready[0][0]
             try:
-                c, _ = sock.accept()
+                c, addr = sock.accept()
             except OSError:
                 continue
             stop = False
+            if sock is dap and not dap_allowed(addr[0]):
+                log('debugger from', addr[0], 'refused: send the password over HTTP first')
+                c.close()
+                continue
             if sock is dap:
+                # The window cannot end during the session (it runs here, the
+                # countdown waits); afterwards it stays open at least EXTEND_S.
                 log('CMSIS-DAP client connected')
                 try:
                     n, secs = cmsis_dap.session(c)
@@ -517,9 +656,14 @@ def serve(key, boot_ms):
                     release()
             else:
                 try:
-                    c.settimeout(30)
+                    # A browser opens spare connections it may never use: give the
+                    # request line and headers 3 s, or the server would wait 30 s
+                    # on an idle one while the page's next request waits behind it.
+                    c.settimeout(3)
                     left = time.ticks_diff(deadline, time.ticks_ms()) // 1000
-                    stop = handle(c, key, left)
+                    stop = handle(c, key, left, addr[0])
+                except OSError as e:
+                    log('connection dropped:', e)   # idle spare connection or client gone
                 except Exception as e:
                     log('request failed:', e)
                     try:
@@ -536,8 +680,10 @@ def serve(key, boot_ms):
                 time.sleep_ms(200)
                 machine.reset()
             if stop:
-                break
-            deadline = later(deadline, EXTEND_S)
+                deadline = time.ticks_ms()      # /off: window closed now
+                continue
+            if api:
+                deadline = later(deadline, EXTEND_S)
     finally:
         srv.close()
         dap.close()
@@ -566,7 +712,7 @@ def main(woke=False):
     boot = time.ticks_ms()
     WOKE = 'module reset' if woke else 'ESP32 power-up/reset (cause %d)' % machine.reset_cause()
     machine.RTC().memory(b'')
-    if not woke:
+    if not woke and connlog.enabled():
         connlog.tick('start')
     log('started by', WOKE)
     try:

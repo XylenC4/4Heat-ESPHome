@@ -304,9 +304,16 @@ After the ESP32 powers up, or the module is reset by its button or power, it:
 1. opens its own access point **`4Heat-swd`** (no password, the ESP32 is at
    `192.168.4.1`); it never joins another network;
 2. serves the HTTP API below for at least 5 minutes, and as long as a device
-   is connected to `4Heat-swd` (until 30 s after it left) or the API is being
-   used (each request keeps it open for at least 2 more minutes);
-3. turns Wi-Fi off, releases the SWD lines and goes into deep sleep
+   is connected to `4Heat-swd` (until 30 s after it left), the API is being
+   used (each request keeps it open for at least 2 more minutes) or debugging
+   is going on: during a CMSIS-DAP session, and while the module's core is
+   stopped. A core that stays stopped with nobody on `4Heat-swd` for 10 min is
+   resumed, so the module is never left stopped;
+3. while the connection log is on (the default; switched on
+   `http://192.168.4.1/`, with the password), stays awake with everything on (log, HTTP API, SWD
+   over Wi-Fi) for as long as it has power. Only with logging off does it end
+   the window above: it
+   turns Wi-Fi off, releases the SWD lines and goes into deep sleep
    (`tools/swd_sleep.py`). A timer wakes it every 10 s to read the firmware's
    loop counter and the reset cause over SWD; if the module was reset by its
    button or power it opens a new window. Reboots by the firmware itself
@@ -326,19 +333,27 @@ are inputs without pulls, the same as nothing being connected.
 
 **Connection log.** Every 10 s, also while it sleeps, the ESP32 reads over SWD
 whether the firmware runs, its Wi-Fi state and IP, the link check, the reset
-cause and the green and red LEDs (green = Home Assistant connected, red = no
-answer from the controller), without stopping the module. A line goes to its
+cause, the reason the firmware gave for its last restart and the slot it runs
+in (firmware 1.12.2 and later), and the green and red LEDs (green = Home
+Assistant connected, red = no answer from the controller), without stopping the module. A line goes to its
 own flash when something changed, else every 10 min (`tools/connlog.py`, about
 5 nights). `http://192.168.4.1/` shows it as a table with a summary; times
 come from the browser's clock and are known back to the ESP32's last power-up.
 
-Every request needs `?key=4Heat` (`KEY` in `tools/swd_wifi.py`). The key is
-public and the access point is open, so during a window anyone in radio range
-gets full control of the module, including reading its Wi-Fi password.
+Every request needs the password as `?key=`, by default `4Heat`. Change it at
+the bottom of `http://192.168.4.1/` (8 to 32 letters, digits or symbols, no
+spaces; the current one is needed). Until then the page shows a warning: with
+the default password, anyone in radio range of the open access point gets full
+control of the module, including reading its Wi-Fi password. The password is
+kept in the ESP32's flash (`key.cfg`); deleting that file brings back `4Heat`.
+Only the log (`/`, `/log.txt`) needs no password; everything else does,
+also the logging switch.
 
 | Request                                   | Does                                              |
 |-------------------------------------------|---------------------------------------------------|
 | `GET /`, `GET /log.txt` (no key)          | connection log of the module, see below |
+| `POST /password`, body `old=…&new=…`      | change the password |
+| `POST /logging?on=1` or `on=0`            | logging on (stays awake, everything on) or off (5-min window, then sleep) |
 | `GET /status`                             | target IDs, firmware state, IP, last log, time left |
 | `GET /read?addr=0&len=0x40000`            | raw read (default: the whole 256 KiB flash, ~85 s) |
 | `POST /flash?addr=0x2000` + image as body | write, verify, reset (36 KiB app: ~40 s)          |
@@ -392,9 +407,12 @@ git clone --depth 1 https://github.com/openocd-org/openocd.git && cd openocd
 make -j && make install
 ```
 
-Then:
+Then, from the same computer, send the password once: the debugger port takes
+a device only for 10 min after it used the right password (a running session
+is not cut):
 
 ```sh
+curl -s "http://192.168.4.1/status?key=4Heat" >/dev/null   # your password
 OO=$HOME/opt/openocd
 $OO/bin/openocd -s $OO/share/openocd/scripts -f tools/openocd-4heat-dap.cfg
 gdb-multiarch build/fw.elf -ex "target extended-remote :3333"

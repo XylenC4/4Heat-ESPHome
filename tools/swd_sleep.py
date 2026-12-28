@@ -56,7 +56,8 @@ def check():
         return False                     # power-up or reset of the ESP32
     prev = struct.unpack('<I', mem[3:7])[0]
     connlog.restore(mem[7:])
-    connlog.tick()
+    if connlog.enabled():
+        connlog.tick()
     tick, cause = read()
     if was_reset(prev, tick, cause):
         return True
