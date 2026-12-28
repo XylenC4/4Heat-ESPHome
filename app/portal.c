@@ -653,13 +653,13 @@ static int list_fill(cli_t *c)
 		}
 	}
 	if (run) n = run_end(b,n,max,run);
-	/* then the text answers of the identity letters (textlog.h): key;text;; */
+	/* then the text answers of the identity letters (textlog.h): key;text;;; */
 	for (; (uint32_t)c->list >= cnt && (uint32_t)c->list < cnt + tn && n < max-40; c->list++) {
 		scanent_t t = textlog_get((uint32_t)c->list - cnt);
 		int k;
 		b[n++] = DP_LETTER(t.key); n=iapp(b,n,max,(int)DP_ID(t.key)); b[n++]=';';
 		for (k=0;k<12;k++) { char ch=t.val[k]; b[n++] = (ch>=' ' && ch<0x7F && ch!=';') ? ch : '?'; }
-		b[n++]=';'; b[n++]=';'; b[n++]='\n';
+		b[n++]=';'; b[n++]=';'; b[n++]=';'; b[n++]='\n';
 	}
 	if ((uint32_t)c->list >= cnt + tn) c->list = -1;  /* that was the last piece */
 	if (!n) b[n++]='\n';                             /* list gone meanwhile: never send 0 bytes */

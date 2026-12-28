@@ -82,7 +82,7 @@ function chg(l){var z=!Object.keys(X).length;M={};l.forEach(y=>{y=y.split(';');M
 R.forEach(r=>{if(r.p){r[1]=(r.p[1]>>r[0].split('.')[1]&1)+'';r[3]=r[1]>0?'on':'off'}else{var c=M[r[0]],v=c&&c[1].split(',')[0];if(!c)return;if(v!=r[1])setv(r,v)}
 var t=r.t;if(z&&t){r.p||H--;t.replaceWith(row(r))}});z?info():draw()}
 /* rows of the short list; quiet = the old table stays until all is there */
-function fill(l,quiet){var n=R.length,f=document.createDocumentFragment();l.forEach(y=>{if(!y)return;if(y[0]!='*'){y=y.split(';');if(y[0].includes('.'))y.p=o;else V[y[0]]=y[1],o=y,N++;R.push(y);return}
+function fill(l,quiet){var n=R.length,f=document.createDocumentFragment();l.forEach(y=>{if(!y)return;if(y[0]!='*'){y=y.split(';');while(y.length<5)y.push('');if(y[0].includes('.'))y.p=o;else V[y[0]]=y[1],o=y,N++;R.push(y);return}
 var a=y.slice(2).split('-'),i=+a[0],r;for(;i<=a[1];i++,N++){r=[y[1]+i,'','','','=J'+(30000+i%10000%256)];R.push(r);Z.push([r,i])}});
 Z=Z.filter(z=>{var v=V[z[0][4].slice(1)],r=z[0];if(v==null)return 1;r[1]=z[1]<3e4&&v<0?+v+65536+'':z[1]<4e4?v:z[1]<5e4?(+v).toString(2):v*100+'';if(!quiet&&r.t)r.t.cells[3].textContent=r[1]});
 if(!quiet){for(;n<R.length;n++)f.append(row(R[n]));$('t').append(f);info()}}
