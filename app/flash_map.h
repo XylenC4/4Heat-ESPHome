@@ -37,5 +37,6 @@
 #define SLOTREC_BASE  0x0003EA00u          /* which slot starts (slot.h), two rows */
 #define LEDCFG_BASE 0x0003EC00u     /* LED brightness (own row: never touches the Wi-Fi config) */
 #define TEXTLOG_BASE  0x0003ED00u          /* text answers of the last discovery (textlog.h), two rows */
+#define APIKEY_BASE   0x0003EF00u          /* ESPHome API encryption key (apikey.h), own row */
 
 #endif

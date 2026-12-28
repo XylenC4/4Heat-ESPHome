@@ -14,6 +14,7 @@
 #include "winc_socket.h"
 #include "otapw.h"
 #include "auth.h"
+#include "apikey.h"
 #include "pages.h"          /* PAGE_DATAPOINTS, PAGE_PROBE, PAGE_SNIFF: gzip, made by tools/mkpages.py from app/www */
 #include "probe.h"
 #include "textlog.h"
@@ -450,7 +451,11 @@ static int page_status(char *b, int max)
 	n=sapp(b,n,max,"</p><form method='POST' action='/stove-rescan'><button>Rediscover stove datapoints</button></form>"
 	               "<p>Home Assistant: add the ESPHome integration by this IP.</p>"
 	               "<p><a href='/datapoints'>All datapoints</a> &middot; <a href='/wifi'>Wi-Fi</a> &middot; <a href='/update'>Firmware update</a> &middot; <a href='/logout'>Log out</a></p>"
-	               "<p><small>Research: <a href='/probe'>Probe scan</a> &middot; <a href='/sniff'>Listen mode</a></small></p>");
+	               
+#ifndef NO_RESEARCH
+	               "<p><small>Research: <a href='/probe'>Probe scan</a> &middot; <a href='/sniff'>Listen mode</a></small></p>"
+#endif
+	               );
 	return n;
 }
 
@@ -500,6 +505,7 @@ static int page_stove_txt(char *b, int max)
    fills them in by the rule of ep_canon() / ep_value(). */
 #define LIST_WORK 512u         /* rows looked at per piece: keeps the main loop going */
 static int run_end(char *b, int n, int max, uint32_t key){ b[n++]='-'; n=iapp(b,n,max,(int)DP_ID(key)); b[n++]='\n'; return n; }
+#ifndef NO_RESEARCH
 /* /probe.txt[?from=N]: "#running;done;total;entries;area;letters", then per entry
    "index;letter;first ID;last ID;answers;frame as text;frame in hex". With from=
    at most PROBE_CHUNK entries. */
@@ -582,6 +588,7 @@ static int sniff_fill(cli_t *c, char *b, int max)
 	return n;
 }
 
+#endif
 static int list_fill(cli_t *c)
 {
 	char *b = c->buf;
@@ -590,8 +597,10 @@ static int list_fill(cli_t *c)
 	uint32_t run = 0;                         /* last key of the open range of repeats */
 	if (c->lkind == LIST_WLOG) return wifilog_fill(b, max, &c->list);
 	if (c->lkind == LIST_CHANGES) return ep_changes_fill(b, max, &c->list);
+#ifndef NO_RESEARCH
 	if (c->lkind == LIST_PROBE) return probe_fill(c, b, max);
 	if (c->lkind == LIST_SNIFF) return sniff_fill(c, b, max);
+#endif
 	if (c->list == 0 || c->lhead) {
 		c->lhead = 0;
 		n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nConnection:close\r\n\r\n#");
@@ -729,7 +738,24 @@ static int dp_edit(cli_t *c, int he, int name)
 	return resp_put(c->buf, sizeof(c->buf), r);
 }
 
-static int page_update(char *b, int max)
+/* /encryption: the ESPHome API key (apikey.h); behind the login like every page */
+static int page_encryption(char *b, int max)
+{
+	char k[45];
+	int n=0;
+	n=sapp(b,n,max,HDR_HTML);
+	n=sapp(b,n,max,HEAD);
+	n=sapp(b,n,max,"<h2>Home Assistant encryption</h2><p><small>Like ESPHome's <i>api: encryption: key</i>. "
+	               "Home Assistant asks for the key when it reconnects; each connection then starts with about 4 s of key exchange.</small></p><p>");
+	if (apikey_b64(k)) { n=sapp(b,n,max,"On. Key: <code>"); n=sapp(b,n,max,k); n=sapp(b,n,max,"</code>"); }
+	else n=sapp(b,n,max,"Off (plaintext).");
+	n=sapp(b,n,max,"</p><button onclick=\"k('new')\">New key</button><button onclick=\"k('off')\">Turn off</button>"
+	               "<p><a href='/update'>&larr; Back</a></p>"
+	               "<script>function k(v){fetch('/api-key',{method:'POST',headers:{'X-Key':v}}).then(x=>x.text()).then(t=>{alert(t);location.reload()})}</script>");
+	return n;
+}
+
+static int page_update(char *b, int max, int authed)
 {
 	int n=0;
 	n=sapp(b,n,max,HDR_HTML);
@@ -746,6 +772,8 @@ static int page_update(char *b, int max)
 	}
 	if (gAp) n=sapp(b,n,max,"<p>Forgot the password? Just set a new one here.</p>");
 	n=sapp(b,n,max,ota_http_page());
+	if (authed) n=sapp(b,n,max,"<p><a href='/encryption'>Home Assistant encryption</a></p>");
+
 	return n;
 }
 
@@ -982,6 +1010,16 @@ static void handle_request(cli_t *c)
 		n = sapp(c->buf, 0, sizeof(c->buf), "HTTP/1.0 200 OK\r\nConnection:close\r\n\r\nsim=");
 		n = iapp(c->buf, n, sizeof(c->buf), r);
 #endif
+	} else if (!strncmp(c->buf, "GET /encryption", 15)) {
+		n = page_encryption(c->buf, sizeof(c->buf));
+	} else if (!strncmp(c->buf, "POST /api-key ", 14)) {   /* X-Key: new / off / base64 of 32 bytes */
+		const char *v; uint8_t key[32]; int vn = hdr_str(c->buf, he, "X-Key", &v), ok;
+		if (vn == 3 && !strncmp(v, "off", 3)) ok = apikey_set(0);
+		else if (vn == 3 && !strncmp(v, "new", 3)) { auth_random(key); auth_random(key + 16); ok = apikey_set(key); }
+		else ok = apikey_from_b64(v, vn, key) && apikey_set(key);
+		if (ok) esphome_drop_all();
+		n = resp_put(c->buf, sizeof(c->buf), ok ? RESP("200 OK", "Saved. Enter the key in Home Assistant when it asks (or remove it there if off).")
+		                                        : RESP("400 Bad Request", "Not saved: new, off, or a key of 44 base64 characters"));
 	} else if (!gAp && !strncmp(c->buf, "POST /stove-rescan", 18)) {
 		stove_link_rescan();
 		n = page_status(c->buf, sizeof(c->buf));
@@ -997,6 +1035,7 @@ static void handle_request(cli_t *c)
 	} else if (!strncmp(c->buf, "GET /datapoints.txt", 19)) {
 		c->list = 0;
 		n = list_fill(c);
+#ifndef NO_RESEARCH
 	} else if (!strncmp(c->buf, "GET /sniff.txt", 14)) {
 		c->list = 0; c->lkind = LIST_SNIFF; c->lhead = 1;
 		n = list_fill(c);
@@ -1041,6 +1080,7 @@ static void handle_request(cli_t *c)
 		n = resp_put(c->buf, sizeof(c->buf), c->auth != AUTH_OK ? RESP("401 Unauthorized", "Refused: log in first")
 		             : (k = ln > 0 ? stove_link_probe(l, ln, rg[0], rg[1]) : stove_link_probe(PROBE_DEFAULT, sizeof(PROBE_DEFAULT) - 1, rg[0], rg[1])) > 0 ? RESP("200 OK", "Probe started")
 		             : k < 0 ? RESP("400 Bad Request", "Letters: only " PROBE_ALLOWED " (B and J write); range: from-to, at most 5000 IDs") : RESP("409 Conflict", "Busy: discovery, probe or upload running"));
+#endif
 	} else if (!strncmp(c->buf, "GET /changes.txt", 16)) {
 		c->list = 0; c->lkind = LIST_CHANGES;
 		n = list_fill(c);
@@ -1073,7 +1113,7 @@ static void handle_request(cli_t *c)
 	} else if (!gAp && !strncmp(c->buf, "GET /wifi", 9)) {
 		n = page_netlist(c->buf, sizeof(c->buf));
 	} else if (!strncmp(c->buf, "GET /update", 11)) {
-		n = page_update(c->buf, sizeof(c->buf));
+		n = page_update(c->buf, sizeof(c->buf), c->auth == AUTH_OK);
 	} else if (gAp && !strncmp(c->buf, "GET /rescan", 11)) {
 		n = page_rescan(c->buf, sizeof(c->buf));
 		c->rescan_after = 1;

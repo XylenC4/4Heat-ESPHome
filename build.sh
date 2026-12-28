@@ -12,7 +12,7 @@ CFLAGS="-mcpu=cortex-m0plus -mthumb -Os -g -ffreestanding -fno-common \
  -ffunction-sections -fdata-sections -Wall -Wno-unused \
  -DCONF_WINC_USE_SPI \
  -I$VEND -I$VEND/driver/source -I$VEND/socket/source -I$VEND/spi_flash/source \
- -Iapp ${EXTRA:-}"
+ -Iapp -DNO_RESEARCH ${EXTRA:-}"   # NO_RESEARCH: probe and listen do not fit next to the encryption
 
 SRCS="
  app/startup.c
@@ -32,6 +32,7 @@ SRCS="
  app/slot.c
  app/sha256.c
  app/scanlog.c app/textlog.c app/probe.c app/auth.c
+ app/noise.c app/monocypher.c app/apikey.c
  app/endpoints.c
  app/dpname.c
  app/otapw.c

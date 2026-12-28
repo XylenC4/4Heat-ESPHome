@@ -24,4 +24,6 @@ int  esphome_clients(void);          /* connected + subscribed clients */
 int  esphome_listening(void);        /* 1 listening, 0 not yet, -1 failed */            /* accepting Home Assistant connections */
 void esphome_forget_sock(int8_t sock);
 
+void esphome_drop_all(void);   /* e.g. after the encryption key changed */
+
 #endif

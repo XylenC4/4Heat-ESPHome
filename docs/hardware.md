@@ -71,4 +71,5 @@ An ESP32-C6 left inside the case gives SWD over Wi-Fi: see
 | `0x3EA00` | slot record: which one starts (two rows) |
 | `0x3EC00` | LED brightness |
 | `0x3ED00` | text answers of the last discovery (two rows) |
+| `0x3EF00` | ESPHome API encryption key |
 | `0x3F000` | reserved (EEPROM emulation area set in the NVM user row; not erasable by the app) |

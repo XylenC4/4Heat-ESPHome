@@ -18,6 +18,25 @@ MQTT broker, no custom Home Assistant plugin.
 - When the set of datapoints changes (another board, your own selection), Home
   Assistant is disconnected briefly so it reads the new entity list.
 
+## Encryption
+
+Like ESPHome's `api: encryption: key:` (Noise_NNpsk0_25519_ChaChaPoly_SHA256,
+`app/noise.c` with [Monocypher](https://monocypher.org) for X25519 and
+ChaCha20-Poly1305). Off by default; *Firmware update → Home Assistant
+encryption* (`/encryption`, behind the login) makes a new key, shows it, or
+turns encryption off. The key is kept in flash (`0x3EF00`).
+
+- With a key, a plaintext client is told that the device needs encryption, so
+  Home Assistant asks for the key; a wrong key is refused.
+- Each connection starts with a key exchange of two X25519 operations, about
+  1.9 s each at the module's 8 MHz: about 4 s in which the module does nothing
+  else. Home Assistant waits up to 60 s.
+- Flash: the encryption takes about 11 KB, so this build leaves out the
+  [research tools](research-tools.md) (`NO_RESEARCH` in `build.sh`).
+- Tested offline only: the module's API code on a PC behind a TCP port, with
+  Home Assistant's client library (aioesphomeapi): right key, no key, wrong key,
+  encryption off, and with a simulated 4 s key exchange. Not yet on the module.
+
 ## Connection handling
 
 - A Home Assistant that disappears (restart, Wi-Fi loss) is cleaned up without

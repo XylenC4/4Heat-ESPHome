@@ -28,6 +28,8 @@
 #include "stove_link.h"
 #include "led.h"
 #include "dpinfo.h"
+#include "noise.h"
+#include "apikey.h"
 #include "dpname.h"
 
 /* ---- message type IDs ---- */
@@ -66,7 +68,7 @@
 #define API_VER_MINOR 10
 
 /* firmware version, shown on Home Assistant's device page (DeviceInfo) */
-#define FW_VERSION     "1.14.2"
+#define FW_VERSION     "1.15.0-enc"
 
 #define KEY_BTN_ON     9u      /* datapoint keys have a letter in bits 24..31 */
 #define KEY_BTN_OFF    10u
@@ -154,6 +156,8 @@ typedef struct {
 	uint16_t session;            /* driver session id at accept (ids get reused) */
 	uint32_t last;               /* ms of the last socket event (stale-slot reaper) */
 	uint32_t txat;               /* ms of the last send() */
+	uint8_t  enc;                /* 0 plaintext / not known yet, 1 Noise handshake, 2 Noise ready */
+	noise_t  ns;
 	uint8_t  rx[256];
 	uint8_t  tx[1024];           /* one WINC send(); larger sends get truncated */
 } apicli_t;
@@ -203,6 +207,17 @@ static void dp_label(char *o, uint32_t key, int lower){
 /* append one framed message to the client tx buffer */
 static void enq(apicli_t *c, uint32_t type, const uint8_t *payload, uint16_t plen){
 	pbuf f; uint16_t i;
+	if (c->enc) {   /* Noise: 0x01, length, encrypted(type, length, payload) + tag */
+		uint8_t *o = c->tx + c->txlen;
+		uint16_t n = (uint16_t)(4 + plen + 16);
+		if (c->enc != 2 || 3 + n > (int)(sizeof(c->tx) - c->txlen)) return;   /* dropped (overflow) */
+		o[0] = 0x01; o[1] = (uint8_t)(n >> 8); o[2] = (uint8_t)n;
+		o[3] = (uint8_t)(type >> 8); o[4] = (uint8_t)type; o[5] = (uint8_t)(plen >> 8); o[6] = (uint8_t)plen;
+		memcpy(o + 7, payload, plen);
+		noise_encrypt(&c->ns, o + 3, 4 + plen);
+		c->txlen += (uint16_t)(3 + n);
+		return;
+	}
 	pb_init(&f, c->tx + c->txlen, (uint16_t)(sizeof(c->tx) - c->txlen));
 	pb_u8(&f, 0x00);
 	pb_varint(&f, plen);
@@ -575,8 +590,67 @@ static int vdec(const uint8_t *buf, int avail, uint32_t *out){
 }
 
 /* parse as many complete frames as are buffered, then compact leftover */
+/* raw Noise frame: 0x01, length, data */
+static void noise_raw(apicli_t *c, const uint8_t *d, uint16_t n){
+	uint8_t *o = c->tx + c->txlen;
+	if (3 + n > (int)(sizeof(c->tx) - c->txlen)) return;
+	o[0] = 0x01; o[1] = (uint8_t)(n >> 8); o[2] = (uint8_t)n;
+	memcpy(o + 3, d, n);
+	c->txlen += (uint16_t)(3 + n);
+}
+
+/* Encrypted connection (noise.h): the client's hello (empty frame), then its
+   handshake (0x00 + 48 bytes), then encrypted messages. */
+static void parse_noise(apicli_t *c){
+	int off = 0;
+	while (c->rxlen - off >= 3){
+		uint8_t *f = c->rx + off;
+		int n = f[1] << 8 | f[2];
+		if (f[0] != 0x01 || 3 + n > (int)sizeof(c->rx)){ c->closing = 1; off = c->rxlen; break; }
+		if (c->rxlen - off < 3 + n) break;                 /* incomplete */
+		f += 3;
+		if (c->enc == 1 && n == 0) {                       /* hello: protocol 1, our name (the MAC is optional) */
+			static const uint8_t hello[] = "\x01" "4heat-esphome";
+			noise_raw(c, hello, sizeof(hello));             /* includes the name's 0 */
+		} else if (c->enc == 1) {
+			const uint8_t *psk = apikey_get();
+			uint8_t out[49];
+			out[0] = 0x00;
+			if (psk && n == 49 && f[0] == 0x00 && noise_handshake(&c->ns, psk, f + 1, 48, out + 1)) {
+				noise_raw(c, out, 49);
+				c->enc = 2;
+				mb_log("esphome: encrypted");
+			} else {
+				noise_raw(c, (const uint8_t *)"\x01" "Handshake MAC failure", 22);
+				c->closing = 1;
+				mb_log("esphome: wrong key");
+			}
+		} else if (n >= 20 && noise_decrypt(&c->ns, f, n)) {
+			handle_msg(c, (uint32_t)(f[0] << 8 | f[1]), f + 4, (uint32_t)(f[2] << 8 | f[3]));
+		} else { c->closing = 1; off = c->rxlen; break; }
+		off += 3 + n;
+	}
+	if (off > 0){
+		c->rxlen -= off;
+		if (c->rxlen) memmove(c->rx, c->rx + off, c->rxlen);
+	}
+	pump(c);
+	flush(c);
+}
+
 static void parse_frames(apicli_t *c){
 	int off=0;
+	if (!c->enc && c->rxlen && apikey_get()) {
+		if (c->rx[0] == 0x01) c->enc = 1;                  /* a client with the key */
+		else {                                             /* plaintext client: ask for the key */
+			static const uint8_t need[] = { 0x01, 0x00, 0x00 };
+			memcpy(c->tx + c->txlen, need, 3); c->txlen += 3;
+			c->closing = 1; c->rxlen = 0;
+			flush(c);
+			return;
+		}
+	}
+	if (c->enc) { parse_noise(c); return; }
 	while (off < c->rxlen){
 		int rem = c->rxlen - off;
 		uint32_t plen, type; int lb, tb;
@@ -602,6 +676,8 @@ static void parse_frames(apicli_t *c){
 static uint8_t  gRenamed;
 static uint32_t gRenamedAt;
 void esphome_renamed(void){ gRenamed = 1; gRenamedAt = gNow; }
+/* the key changed: every client must connect again (with the new key) */
+void esphome_drop_all(void){ int i; for (i=0;i<NAPI;i++) if (gCli[i].used) { close(gCli[i].s); cli_free(&gCli[i]); } }
 
 /* Home Assistant clients connected and subscribed (link LED) */
 int esphome_clients(void){ int i, n = 0; for (i=0;i<NAPI;i++) if (gCli[i].used && gCli[i].subscribed) n++; return n; }
