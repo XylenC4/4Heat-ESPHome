@@ -12,6 +12,7 @@
 #include "dbg.h"
 #include "ota_check.h"
 #include "scanlog.h"
+#include "wifilog.h"
 #include "wdt.h"
 
 #define SLOT_SHIFT (STAGE_BASE - APP_BASE)
@@ -127,7 +128,9 @@ static int check(int foot)
 	return walk(f[1], f[2], 0, b ? SLOT_SHIFT : 0);
 }
 
-/* 1 = reboot to start it; 0 = rejected, the running firmware stays. */
+int ota_own_slot(void) { return own_slot(); }
+
+/* WLR_UPDATE0/1 = reboot to start it (in that slot); 0 = rejected, the running firmware stays. */
 int ota_finalize(void)
 {
 	cfg_t c;
@@ -160,7 +163,7 @@ int ota_finalize(void)
 	}
 	BC.presses = 0; BC.crashes = 0;       /* those of this version do not count for the new one */
 	mb_log("ota: accepted, rebooting");
-	return 1;
+	return two_slots() && (foot || own) && !own ? WLR_UPDATE1 : WLR_UPDATE0;
 }
 
 /* This firmware runs: forget the counted resets after 10 s, keep it after a minute. */

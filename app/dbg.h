@@ -18,7 +18,12 @@ typedef struct {
 	volatile uint32_t d0,d1,d2,d3; /* 0x24.. scratch diagnostics            */
 	volatile char     msg[96];     /* 0x34 last log string                  */
 	volatile uint32_t link;        /* 0x94 link check: reboots<<16 | armed<<15 | misses */
+	volatile uint32_t why;         /* 0x98 MB_WHY | WLR_* of the restart under way */
+	volatile uint32_t last_why;    /* 0x9C MB_WHY | WLR_* of the restart before this start, else 0 */
+	volatile uint32_t slot;        /* 0xA0 MB_SLOT | 0 or 1: BOOT0 or BOOT1 runs */
 } dbg_mb_t;
+#define MB_WHY  0x57480000u
+#define MB_SLOT 0x534C0000u
 
 #define MB (*(dbg_mb_t *)0x20007C00u)
 

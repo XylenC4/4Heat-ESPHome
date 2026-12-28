@@ -24,7 +24,8 @@ local, cloud-free setup experience, over-the-air updates, and a native
   - `/wifi` also shows every other network found before the last connect (2.4 GHz only).
   - No connection within 5 min: reboot, which also resets the Wi-Fi chip.
 - **Wi-Fi log** (`app/wifilog.c`) on `/wifi`, as text on `GET /wifilog.txt`:
-  drops, failed joins, lost router pings and restarts with their reason, and
+  drops, failed joins, lost router pings and restarts with their reason (such as
+  `Restarting: firmware update to BOOT1`; each start also says which slot runs), and
   for the last 6 h, every 2 min, the signal, router pings, and web requests
   received and answered. Kept in RAM: it survives restarts, not a power cut.
 - **Web firmware update** (`/update`) — two firmware slots, BOOT0 and BOOT1: an upload is written to

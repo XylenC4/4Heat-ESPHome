@@ -808,7 +808,7 @@ static int set_ap(cli_t *c, int he)
 	else if (!aut && !mac_parse(ap, an, mac)) r = RESP("400 Bad Request", "Not a MAC address");
 	else {
 		join_pin_set(aut ? 0 : mac);
-		c->reboot_after = 1;
+		c->reboot_after = WLR_SETTINGS;
 		r = RESP("200 OK", "Saved, restarting. Back in ~15 s.");
 	}
 	return resp_put(c->buf, sizeof(c->buf), r);
@@ -833,7 +833,7 @@ static void handle_request(cli_t *c)
 			join_pin_set(apn ? mac : 0);
 			app_save_creds(ssid, psk, psk[0] ? 2 : 1);
 			n = page_saved(c->buf, sizeof(c->buf));
-			c->reboot_after = 1;
+			c->reboot_after = WLR_SETTINGS;
 		} else {
 			n = page_setup(c->buf, sizeof(c->buf));
 		}
@@ -945,7 +945,7 @@ static void tx_done(cli_t *c, int ok)
 	{ uint8_t rb = c->reboot_after, rs = c->rescan_after;
 	  if (ok) wifilog_web(1);
 	  close(c->s); cli_free(c);
-	  if (rb) { wifilog_ev(WL_REBOOT, 0, 0, WLR_USER); mb_log("reboot after action"); reboot(); }
+	  if (rb) { wifilog_ev(WL_REBOOT, 0, 0, rb); mb_log("reboot after action"); reboot(); }
 	  else if (rs) g_rescan = 1; }
 }
 

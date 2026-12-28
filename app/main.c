@@ -24,6 +24,7 @@
 #include "srvcheck.h"
 #include "wdt.h"
 #include "dbg.h"
+int ota_own_slot(void);
 #include "samd21_regs.h"
 
 extern void winc_irq_poll(void);
@@ -253,7 +254,7 @@ int main(void)
 	uint32_t t=0;
 
 	mb_init(); MB.d0 = FWVER; mb_log("boot"); MB.state=1;
-	wifilog_init(PM_RCAUSE);
+	wifilog_init(PM_RCAUSE, ota_own_slot());
 	link_check_init();         /* reboot count kept across our own reboots */
 	srv_check_init();
 	wdt_init();               /* ~8 s watchdog: auto-reset if we ever hang */

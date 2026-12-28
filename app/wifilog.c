@@ -1,5 +1,6 @@
 #include <string.h>
 #include "wifilog.h"
+#include "dbg.h"
 #ifndef WIFILOG_TEST
 #include "driver/include/m2m_wifi.h"
 #endif
@@ -36,17 +37,22 @@ static void sample_new(void)
 	if (L.sm_n < WL_SAMPLES) L.sm_n++;
 }
 
-void wifilog_init(uint8_t rcause)
+void wifilog_init(uint8_t rcause, int slot)
 {
 	if (L.magic != WL_MAGIC || L.magic2 != WL_MAGIC || L.ev_i >= WL_EVENTS || L.ev_n > WL_EVENTS ||
 	    L.sm_i >= WL_SAMPLES || L.sm_n > WL_SAMPLES) {
 		memset(&L, 0, sizeof(L));
 		L.magic = L.magic2 = WL_MAGIC;
 	}
+	/* The mailbox is not zeroed: a reason set just before a firmware restart
+	   is still there after it. Power, button, watchdog or debugger leave none. */
+	MB.last_why = ((rcause & 0x40u) && (MB.why >> 16) == (MB_WHY >> 16)) ? MB.why : 0;
+	MB.why  = 0;
+	MB.slot = MB_SLOT | (uint32_t)slot;
 	s_boot = L.s;
 	s_ms = 0; s_rssi_at = 0;
 	sample_new();
-	wifilog_ev(WL_BOOT, 0, 0, rcause);
+	wifilog_ev(WL_BOOT, 0, (int8_t)(slot + 1), rcause);
 }
 
 void wifilog_ev(uint8_t type, const uint8_t *mac, int8_t rssi, uint8_t v)
@@ -55,6 +61,7 @@ void wifilog_ev(uint8_t type, const uint8_t *mac, int8_t rssi, uint8_t v)
 	ev_t *e;
 	int k;
 	if (!mac) mac = none;
+	if (type == WL_REBOOT) MB.why = MB_WHY | v;   /* for the ESP32's log after the restart */
 	/* A long outage repeats the same few failures: count them, so that they
 	   don't push out how it began. */
 	if (type == WL_NO_AP || type == WL_NO_JOIN || type == WL_NO_IP || type == WL_NO_DNS ||
@@ -132,12 +139,14 @@ static const char *chip_err(uint8_t v)
 static int ev_text(char *b, int n, int max, const ev_t *e)
 {
 	static const char *const why[] = { "?", "router does not answer", "Wi-Fi chip refuses commands", "no IP for 5 min", "no connection for 5 min", "upload or settings",
-	                                    "servers do not open", "nothing from Home Assistant" };
+	                                    "servers do not open", "nothing from Home Assistant",
+	                                    "firmware update to BOOT0", "firmware update to BOOT1", "settings" };
 	switch (e->type) {
 	case WL_BOOT:
 		n = sa(b, n, max, "Started: ");
 		n = sa(b, n, max, e->v & 0x40 ? "restart by firmware" : e->v & 0x20 ? "watchdog" : e->v & 0x10 ? "reset button" :
 		                  e->v & 0x06 ? "supply voltage dropped" : e->v & 0x01 ? "power on" : "unknown");
+		if (e->rssi == 1 || e->rssi == 2) n = sa(b, n, max, e->rssi == 1 ? ", BOOT0" : ", BOOT1");
 		break;
 	case WL_UP:
 		n = sa(b, n, max, "Connected to"); n = ma(b, n, max, e->mac);

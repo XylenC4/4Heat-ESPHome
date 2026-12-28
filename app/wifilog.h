@@ -23,10 +23,12 @@ enum {
 	WL_REFUSED,     /* chip refused a command */
 	WL_REBOOT,      /* v = WLR_* */
 };
-enum { WLR_GATEWAY = 1, WLR_REFUSED, WLR_NO_IP, WLR_NO_CONN, WLR_USER, WLR_SERVERS, WLR_HA_SILENT };
+enum { WLR_GATEWAY = 1, WLR_REFUSED, WLR_NO_IP, WLR_NO_CONN, WLR_USER, WLR_SERVERS, WLR_HA_SILENT,
+       WLR_UPDATE0, WLR_UPDATE1,     /* firmware update, started next in BOOT0 / BOOT1 */
+       WLR_SETTINGS };               /* WLR_USER: upload or settings, by firmware before 1.12.2 */
 
 uint32_t wifilog_now(void);              /* log clock: seconds, goes on over restarts */
-void wifilog_init(uint8_t rcause);
+void wifilog_init(uint8_t rcause, int slot);   /* slot: 0 / 1 = BOOT0 / BOOT1 */
 void wifilog_tick(uint32_t ms, int connected);
 void wifilog_ev(uint8_t type, const uint8_t *mac, int8_t rssi, uint8_t v);
 void wifilog_rssi(int8_t rssi);
