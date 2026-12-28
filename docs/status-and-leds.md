@@ -9,7 +9,8 @@
   (`?` = not answered);
 - whether Home Assistant is connected;
 - a *Rediscover stove datapoints* button;
-- links to *All datapoints*, *Wi-Fi*, *Firmware update* and *Log out*.
+- links to *All datapoints*, *Wi-Fi*, *Firmware update* and *Log out*;
+- links to the [research tools](research-tools.md) *Probe scan* and *Listen mode*.
 
 ## Text lists
 

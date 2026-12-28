@@ -445,7 +445,8 @@ static int page_status(char *b, int max)
 	else n=sapp(b,n,max,"ready, not connected");
 	n=sapp(b,n,max,"</p><form method='POST' action='/stove-rescan'><button>Rediscover stove datapoints</button></form>"
 	               "<p>Home Assistant: add the ESPHome integration by this IP.</p>"
-	               "<p><a href='/datapoints'>All datapoints</a> &middot; <a href='/wifi'>Wi-Fi</a> &middot; <a href='/update'>Firmware update</a> &middot; <a href='/logout'>Log out</a></p>");
+	               "<p><a href='/datapoints'>All datapoints</a> &middot; <a href='/wifi'>Wi-Fi</a> &middot; <a href='/update'>Firmware update</a> &middot; <a href='/logout'>Log out</a></p>"
+	               "<p><small>Research: <a href='/probe'>Probe scan</a> &middot; <a href='/sniff'>Listen mode</a></small></p>");
 	return n;
 }
 
