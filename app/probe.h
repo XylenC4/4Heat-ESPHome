@@ -40,4 +40,21 @@ uint32_t   probe_count(void);        /* entries, the one being merged included *
 probeent_t probe_get(uint32_t i);
 uint32_t   probe_area(void);         /* flash address of the entries */
 
+
+/* ---- listen mode (branch probe-scan): every byte the controller sends, nothing sent ----
+   Kept in the same area as the probe answers (which it replaces): 4 bytes per byte
+   received, entry 0 holds the baud rate. */
+typedef struct { uint16_t dt; uint8_t c, f; } sniffent_t;  /* ms since the byte before, byte, flags */
+#define SN_ERR   0x07u      /* UART: parity, framing, overflow */
+#define SN_LOST  0x08u      /* bytes were lost before this one (queue full) */
+#define SN_HEAD  0x10u      /* entry 0: dt = baud / 100 */
+extern uint8_t  g_sniff_on;
+extern uint32_t g_sniff_baud;
+int        sniff_begin(uint32_t baud);    /* 0 = upload running */
+void       sniff_add(uint8_t c, uint8_t f, uint32_t now);
+void       sniff_end(void);
+uint32_t   sniff_count(void);              /* bytes, the header not counted */
+sniffent_t sniff_get(uint32_t i);          /* byte i */
+uint32_t   sniff_max(void);
+
 #endif

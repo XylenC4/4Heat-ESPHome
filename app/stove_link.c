@@ -84,6 +84,8 @@ static char     s_r_val[12];
 static uint8_t  s_praw[18], s_pgot;  /* probe: first frame after the query, whatever it is */
 static uint8_t  s_pl;                 /* probe: letter */
 static uint32_t s_pid;                /* probe: ID */
+static uint32_t s_sniff_end;          /* listen mode: until then */
+static void set_baud(uint32_t b);
 
 /* writes (only on request: stove_link_write) */
 typedef struct { char l; uint32_t id; uint32_t v; } wr_t;
@@ -201,7 +203,9 @@ static void rx_byte(uint8_t c)
 /* ---------------- transport ---------------- */
 #define RXQ 128
 static volatile uint8_t  s_rxq[RXQ];
+static volatile uint8_t  s_rxf[RXQ];        /* per byte: UART errors, SN_LOST (listen mode) */
 static volatile uint8_t  s_rxh, s_rxt;      /* head written by ISR, tail by tick */
+static volatile uint8_t  s_lost;            /* queue was full: SN_LOST on the next byte */
 
 #ifndef STOVE_SIM
 static volatile uint8_t  s_txb[20];
@@ -211,15 +215,19 @@ void SERCOM4_Handler(void)
 {
 	uint8_t f = U4_INTFLAG;
 	if (f & U_INT_RXC) {
+		uint8_t e = (uint8_t)(U4_STATUS & U_STATUS_ERRS);
 		uint8_t c = (uint8_t)U4_DATA, h = s_rxh, n = (uint8_t)((h + 1) % RXQ);
-		if (U4_STATUS & U_STATUS_ERRS) U4_STATUS = U_STATUS_ERRS;
-		if (n != s_rxt) { s_rxq[h] = c; s_rxh = n; }
+		if (e) U4_STATUS = e;
+		if (n != s_rxt) { s_rxq[h] = c; s_rxf[h] = (uint8_t)(e | s_lost); s_lost = 0; s_rxh = n; }
+		else s_lost = SN_LOST;
 	}
 	if ((f & U_INT_DRE) && (U4_INTENSET & U_INT_DRE)) {
 		if (s_txi < s_txn) U4_DATA = s_txb[s_txi++];
 		if (s_txi >= s_txn) U4_INTENCLR = U_INT_DRE;
 	}
 }
+
+static uint16_t s_baud_reg = 64278u;
 
 static void uart_init(void)
 {
@@ -230,7 +238,7 @@ static void uart_init(void)
 	U4_CTRLA = U_CTRLA_SWRST;
 	while (U4_SYNCBUSY & 1u) { }
 	U4_CTRLA = U_CTRLA_MODE_INT | U_CTRLA_TXPO(1) | U_CTRLA_RXPO(3) | U_CTRLA_DORD;  /* TX PAD2, RX PAD3 */
-	U4_BAUD  = 64278u;                         /* 65536 * (1 - 16 * 9600 / 8 MHz) */
+	U4_BAUD  = s_baud_reg;                     /* 64278 = 65536 * (1 - 16 * 9600 / 8 MHz) */
 	U4_CTRLB = U_CTRLB_TXEN | U_CTRLB_RXEN;    /* 8 data bits, 1 stop bit, no parity */
 	while (U4_SYNCBUSY & (1u << 2)) { }
 
@@ -271,7 +279,8 @@ static uint8_t  s_sim_out[20];
 static uint8_t  s_sim_pending;
 static uint32_t s_sim_due;
 
-static void uart_init(void) { }
+static uint16_t s_baud_reg = 64278u;
+static void uart_init(void) { (void)s_lost; }
 
 static void sim_queue_rx(const uint8_t *p, int n)
 {
@@ -279,7 +288,7 @@ static void sim_queue_rx(const uint8_t *p, int n)
 	for (i = 0; i < n; i++) {
 		uint8_t h = s_rxh, nx = (uint8_t)((h + 1) % RXQ);
 		if (nx == s_rxt) return;
-		s_rxq[h] = p[i]; s_rxh = nx;
+		s_rxq[h] = p[i]; s_rxf[h] = 0; s_rxh = nx;
 	}
 }
 
@@ -337,6 +346,7 @@ int stove_sim_config(const char *b, int len)
 	if (len >= 6 && !memcmp(b, "WRITES", 6)) return (int)s_sim_writes;
 	if (len >= 5 && !memcmp(b, "LASTW", 5))  return (int)s_sim_lastw;
 	if (len >= 4 && !memcmp(b, "BADQ", 4))   return (int)s_sim_badq;
+	if (len >= 4 && !memcmp(b, "RAW ", 4)) { sim_queue_rx((const uint8_t *)b + 4, len - 4); return 0; }   /* bytes as if the board sent them */
 	if (len >= 3 && !memcmp(b, "OFF", 3)) { s_sim_off = 1; return 0; }
 	if (len >= 2 && !memcmp(b, "ON", 2))  { s_sim_off = 0; return 0; }
 	if (len >= 3 && !memcmp(b, "ALL", 3)) { s_sim_all = 1; s_sim_off = 0; return 0; }
@@ -804,6 +814,39 @@ static void probe_step(void)
 	probe_send();
 }
 
+/* ---------------- listen mode (branch probe-scan) ---------------- */
+static void set_baud(uint32_t b)
+{
+	s_baud_reg = (uint16_t)(65536u - (b * 16384u + 62500u) / 125000u);   /* 65536 * 16 * b / 8 MHz, b <= 250000 */
+#ifndef STOVE_SIM
+	NVIC_ICER = 1u << SERCOM4_IRQn;              /* no interrupt while the UART is reset */
+#endif
+	uart_init();
+}
+
+int stove_link_sniff(uint32_t baud, uint32_t seconds)
+{
+	if (baud < 1200u || baud > 250000u || !seconds || seconds > 3600u) return -1;
+	if (g_link_state == LINK_SCAN || g_link_state == LINK_PROBE || g_link_state == LINK_SNIFF || s_in_write) return 0;
+	if (!sniff_begin(baud)) return 0;
+	s_wait = 0; s_brk = 0;
+	g_link_state = LINK_SNIFF;
+	s_sniff_end = s_now + seconds * 1000u;
+	set_baud(baud);
+	mb_log("listen: started");
+	return 1;
+}
+
+void stove_link_sniff_stop(void)
+{
+	if (g_link_state == LINK_SNIFF) s_sniff_end = s_now;
+}
+
+uint32_t stove_link_sniff_left(void)        /* seconds */
+{
+	return g_link_state == LINK_SNIFF ? (s_sniff_end - s_now) / 1000u : 0u;
+}
+
 int stove_link_probe(const char *l, int n, uint32_t from, uint32_t to)
 {
 	int r;
@@ -828,9 +871,20 @@ void stove_link_tick(uint32_t ms)
 	s_now = ms;
 	sim_tick();
 	while (s_rxt != s_rxh) {
-		uint8_t c = s_rxq[s_rxt];
+		uint8_t c = s_rxq[s_rxt], f = s_rxf[s_rxt];
 		s_rxt = (uint8_t)((s_rxt + 1) % RXQ);
-		rx_byte(c);
+		if (g_link_state == LINK_SNIFF) sniff_add(c, f, ms);
+		else rx_byte(c);
+	}
+	if (g_link_state == LINK_SNIFF) {             /* listen only: nothing is sent */
+		if ((int32_t)(s_now - s_sniff_end) >= 0 || !g_sniff_on) {
+			sniff_end();
+			set_baud(9600u);
+			mb_log("listen: done");
+			s_rxn = 0xFF; s_wait = 0;
+			go_ident();                           /* the controller may have restarted */
+		}
+		return;
 	}
 	if (g_link_state == LINK_WAIT && !s_wait) {
 		if (s_wq_n) { s_def_valid = 0; start_write(); return; }   /* idle: write now */

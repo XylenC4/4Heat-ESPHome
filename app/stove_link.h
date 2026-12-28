@@ -26,7 +26,7 @@
 #define STOVE_LINK_H
 #include <stdint.h>
 
-enum { LINK_WAIT, LINK_IDENT, LINK_SCAN, LINK_POLL, LINK_WATCH, LINK_PROBE };
+enum { LINK_WAIT, LINK_IDENT, LINK_SCAN, LINK_POLL, LINK_WATCH, LINK_PROBE, LINK_SNIFF };
 
 extern uint8_t  g_link_state;      /* LINK_* */
 extern uint8_t  g_link_present;    /* stove answered in the last round/scan */
@@ -53,6 +53,9 @@ const char *stove_link_info(int i);
 int  stove_parse_val(const char *val12, int32_t *out);   /* 0 = not a number */
 int  stove_decode(uint32_t key, const char *val12, int32_t *out);
 void stove_link_rescan(void);      /* forget nothing yet; rediscover now */
+int  stove_link_sniff(uint32_t baud, uint32_t seconds);   /* listen only: 0 = busy, -1 = bad values */
+void stove_link_sniff_stop(void);
+uint32_t stove_link_sniff_left(void);
 int  stove_link_probe(const char *letters, int n, uint32_t from, uint32_t to);   /* to = PROBE_PATTERN: PP000-PP009 */   /* probe-scan branch: 0 = busy, -1 = bad letters */
 
 /* Queue a write; it goes out between queries, is retried 3x and the board's
