@@ -24,7 +24,8 @@ Like ESPHome's `api: encryption: key:` (Noise_NNpsk0_25519_ChaChaPoly_SHA256,
 `app/noise.c` with [Monocypher](https://monocypher.org) for X25519 and
 ChaCha20-Poly1305). Off by default; *Firmware update → Home Assistant
 encryption* (`/encryption`, behind the login) makes a new key, shows it, or
-turns encryption off. The key is kept in flash (`0x3EF00`).
+turns encryption off. The status page shows whether it is on, with a warning
+box while it is off. The key is kept in flash (`0x3EF00`).
 
 - With a key, a plaintext client is told that the device needs encryption, so
   Home Assistant asks for the key; a wrong key is refused.
@@ -35,7 +36,27 @@ turns encryption off. The key is kept in flash (`0x3EF00`).
   [research tools](research-tools.md) (`NO_RESEARCH` in `build.sh`).
 - Tested offline only: the module's API code on a PC behind a TCP port, with
   Home Assistant's client library (aioesphomeapi): right key, no key, wrong key,
-  encryption off, and with a simulated 4 s key exchange. Not yet on the module.
+  encryption off, and with a simulated 4 s key exchange. Runs on the module
+  (1.15.0-enc), not yet with a key set.
+
+## Web interface switch
+
+The switch **Web interface** (Configuration section, on by default) turns all
+web pages of the module off: status, lists, settings, password, firmware
+upload. The ESPHome API stays, so Home Assistant keeps working, and the switch
+turns them back on. The setting is kept in flash.
+
+The pages are open anyway:
+
+- until Home Assistant has connected once (*paired*, kept in flash);
+- for 5 minutes after each start or reset of the module (one press of the
+  reset button is enough). The status page then says the pages are off in
+  Home Assistant and has a *Keep them on* button, which turns the switch on
+  again (also when Home Assistant is gone);
+- in setup mode (access point).
+
+Turn [encryption](#encryption) on first: without it, anyone in the network can
+use the switch too.
 
 ## Connection handling
 
@@ -72,6 +93,7 @@ shows Auto as "P6".
 - `B20182` (the controller's service password, on boards that report it) is
   published as "Service password", disabled by default.
 - **LED brightness** slider, see [Status page and LEDs](status-and-leds.md#leds).
+- **Web interface** switch, see [above](#web-interface-switch).
 
 The meanings come from documentation of other boards and are not yet confirmed on
 every stove. The [Clima600](clima600.md) has a table of its own and is only read.

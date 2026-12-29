@@ -46,12 +46,15 @@
 #define MT_LIST_REQ       11
 #define MT_LIST_BINARY    12
 #define MT_LIST_SENSOR    16
+#define MT_LIST_SWITCH    17
 #define MT_LIST_TEXT      18
 #define MT_LIST_DONE      19
 #define MT_SUBSCRIBE      20
 #define MT_STATE_BINARY   21
 #define MT_STATE_SENSOR   25
+#define MT_STATE_SWITCH   26
 #define MT_STATE_TEXT     27
+#define MT_SWITCH_CMD     33
 #define MT_LIST_CLIMATE   46
 #define MT_STATE_CLIMATE  47
 #define MT_CLIMATE_CMD    48
@@ -68,13 +71,14 @@
 #define API_VER_MINOR 10
 
 /* firmware version, shown on Home Assistant's device page (DeviceInfo) */
-#define FW_VERSION     "1.15.0-enc"
+#define FW_VERSION     "1.15.2-enc"
 
 #define KEY_BTN_ON     9u      /* datapoint keys have a letter in bits 24..31 */
 #define KEY_BTN_OFF    10u
 #define KEY_BTN_UNBLOCK 11u
 #define KEY_LED_BRIGHTNESS 12u
 #define KEY_CLIMATE    13u
+#define KEY_WEB        14u
 #define KEY_BIT(key, b) ((key) | 0x00800000u | (uint32_t)(b) << 20)   /* bit b of a datapoint */
 #define KEY_NUMBER_BIT 0x80000000u   /* control (number/select) = datapoint key | bit 31 */
 #define SC_MEASUREMENT 1
@@ -92,14 +96,16 @@
 #define NUMBER_MAX     999999.0f
 
 /* entity index: 0..2 buttons, 3 LED brightness, 4 thermostat (only listed when
-   the stove has state + setpoint), then one entity per datapoint (sensor, text
+   the stove has state + setpoint), 5 web interface switch, then one entity per datapoint (sensor, text
    sensor, select or number, by dpinfo.c), then a raw number control for every
    B datapoint the table does not turn into a control, then the 8 bits of the
    DPF_BITS datapoint. */
 #define IDX_LED     NBTN
 #define IDX_CLIMATE (NBTN + 1)
-#define IDX_DP0     (NBTN + 2)
-static uint8_t gLedPush, gClimPush;   /* push these states on the next tick */
+#define IDX_WEB     (NBTN + 2)
+#define IDX_DP0     (NBTN + 3)
+static uint8_t gLedPush, gClimPush, gWebPush;   /* push these states on the next tick */
+void esphome_web_changed(void){ gWebPush = 1; }   /* switched on the web page: tell HA */
 
 static const dpinfo_t *dp_info(int j){ return dpinfo_find(g_dp[j].key); }
 /* B datapoint the table knows as a select or number */
@@ -358,6 +364,13 @@ static void send_list_idx(apicli_t *c, int idx){
 		pb_string(&p, 11, "%");
 		pb_varint_field(&p, 12, NUMBER_MODE_SLIDER);
 		enq(c, MT_LIST_NUMBER, gScratch, p.len);
+	} else if (idx == IDX_WEB) {                      /* web interface on/off */
+		pb_string(&p, 1, "web_interface");
+		pb_fixed32(&p, 2, KEY_WEB);
+		pb_string(&p, 3, "Web interface");
+		pb_string(&p, 5, "mdi:web");
+		pb_varint_field(&p, 8, EC_CONFIG);
+		enq(c, MT_LIST_SWITCH, gScratch, p.len);
 	} else if (idx == IDX_CLIMATE) {                  /* thermostat */
 		const dpinfo_t *i;
 		int sp = clim_sp();
@@ -431,6 +444,12 @@ static void send_state_idx(apicli_t *c, int idx){
 		return;
 	}
 	if (idx == IDX_CLIMATE) { send_climate_state(c); return; }
+	if (idx == IDX_WEB) {
+		pb_fixed32(&p, 1, KEY_WEB);
+		pb_varint_field(&p, 2, !web_off());
+		enq(c, MT_STATE_SWITCH, gScratch, p.len);
+		return;
+	}
 	if (idx < IDX_DP0) return;                       /* buttons have no state */
 	if (idx >= idx_bits()) { if (bits_dp() >= 0) send_bit_state(c, bits_dp(), idx - idx_bits()); return; }
 	if (idx >= IDX_DP0 + (int)g_dp_count) {          /* raw number control */
@@ -541,6 +560,9 @@ static void handle_command(uint32_t type, const uint8_t *payload, uint32_t plen)
 		}
 		if (m.v[4]) write_param(clim_sp(), u2f(m.v[5]));   /* has_target_temperature */
 		gClimPush = 1;                                /* confirm, or snap back */
+	} else if (key == KEY_WEB && type == MT_SWITCH_CMD) {
+		if (web_set(m.v[2] != 0)) mb_log(m.v[2] ? "esphome: web interface on" : "esphome: web interface off");
+		gWebPush = 1;
 	} else if (key == KEY_LED_BRIGHTNESS && type == MT_NUMBER_CMD) {
 		float v = u2f(m.v[2]);
 		if (v >= 0.0f && v <= 100.0f) led_set_brightness((uint8_t)(v + 0.5f));
@@ -569,6 +591,7 @@ static void handle_msg(apicli_t *c, uint32_t type, const uint8_t *payload, uint3
 	case MT_BUTTON_CMD:
 	case MT_NUMBER_CMD:
 	case MT_SELECT_CMD:
+	case MT_SWITCH_CMD:
 	case MT_CLIMATE_CMD: handle_command(type, payload, plen); break;
 	case MT_DISCONNECT_REQ:
 		/* Reply, then close from OUR side once it is sent. If the client closes
@@ -820,7 +843,9 @@ void esphome_tick(uint32_t ms){
 	for (i=0;i<NAPI;i++){
 		apicli_t *c=&gCli[i];
 		if (!c->used || !c->subscribed) continue;
+		if (!web_paired()) web_set_paired();          /* once: from now on the switch counts */
 		if (gLedPush && c->list_pos < 0 && room(c)) send_state_idx(c, IDX_LED);
+		if (gWebPush && c->list_pos < 0 && room(c)) send_state_idx(c, IDX_WEB);
 		if (c->list_pos < 0 && c->state_pos < 0) {
 			int clim = gClimPush;
 			for (j=0;j<(int)g_dp_count && room(c);j++) if (g_dp[j].dirty) {
@@ -833,5 +858,5 @@ void esphome_tick(uint32_t ms){
 		flush(c);
 	}
 	for (j=0;j<(int)g_dp_count;j++) g_dp[j].dirty = 0;
-	gLedPush = 0; gClimPush = 0;
+	gLedPush = 0; gClimPush = 0; gWebPush = 0;
 }

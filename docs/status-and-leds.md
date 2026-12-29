@@ -10,9 +10,15 @@
   from an answer that does not match the question exactly); `/stove.txt` shows
   `?` for those it does not answer;
 - whether Home Assistant is connected;
+- whether the [ESPHome encryption](home-assistant.md#encryption) is on, with a
+  warning box at the top while it is off, and a link to the key page; the
+  [Web interface switch](home-assistant.md#web-interface-switch) in Home
+  Assistant can turn all these pages off (open for 5 min after a reset, with
+  a *Keep them on* button);
 - a *Rediscover stove datapoints* button;
 - links to *All datapoints*, *Wi-Fi*, *Firmware update* and *Log out*;
-- links to the [research tools](research-tools.md) *Probe scan* and *Listen mode*.
+- links to the [research tools](research-tools.md) *Probe scan* and *Listen mode*
+  (not in the encryption build).
 
 ## Text lists
 

@@ -3,27 +3,57 @@
 #include "flash_map.h"
 #include "nvm.h"
 
-#define AK_MAGIC 0x4B504131u                /* "1APK" */
-typedef struct { uint32_t magic; uint8_t key[32]; uint32_t crc; } akrow_t;
+#define AK_MAGIC 0x4B504132u                /* "2APK" */
+#define AK_KEY   1u                         /* flags: a key is set */
+#define AK_WEBOFF 2u                        /*        web interface off (by HA) */
+#define AK_PAIRED 4u                        /*        HA has connected once */
+typedef struct { uint32_t magic, flags; uint8_t key[32]; uint32_t crc; } akrow_t;
 
-static const akrow_t *row(void) { return (const akrow_t *)APIKEY_BASE; }
+static const akrow_t *row(void)
+{
+	const akrow_t *r = (const akrow_t *)APIKEY_BASE;
+	return r->magic == AK_MAGIC && r->crc == crc32((const uint8_t *)r, sizeof(*r) - 4) ? r : 0;
+}
+
+static int save(const uint8_t *key, uint32_t flags)
+{
+	akrow_t r;
+	if (!flags) { nvm_erase_row(APIKEY_BASE); return !row(); }
+	memset(&r, 0, sizeof(r));
+	r.magic = AK_MAGIC; r.flags = flags;
+	if (key) memcpy(r.key, key, 32);
+	r.crc = crc32((const uint8_t *)&r, sizeof(r) - 4);
+	nvm_program(APIKEY_BASE, (const uint8_t *)&r, sizeof(r));
+	return row() && !memcmp(row(), &r, sizeof(r));
+}
 
 const uint8_t *apikey_get(void)
 {
 	const akrow_t *r = row();
-	return r->magic == AK_MAGIC && r->crc == crc32((const uint8_t *)r, sizeof(*r) - 4) ? r->key : 0;
+	return r && (r->flags & AK_KEY) ? r->key : 0;
 }
 
 int apikey_set(const uint8_t key[32])
 {
-	akrow_t r;
-	if (!key) { nvm_erase_row(APIKEY_BASE); return !apikey_get(); }
-	r.magic = AK_MAGIC;
-	memcpy(r.key, key, 32);
-	r.crc = crc32((const uint8_t *)&r, sizeof(r) - 4);
-	nvm_program(APIKEY_BASE, (const uint8_t *)&r, sizeof(r));
-	return apikey_get() && !memcmp(apikey_get(), key, 32);
+	const akrow_t *r = row();
+	uint32_t f = (r ? r->flags & ~AK_KEY : 0) | (key ? AK_KEY : 0);
+	return save(key, f);
 }
+
+static int flag(uint32_t f) { const akrow_t *r = row(); return r && (r->flags & f); }
+
+static int set_flag(uint32_t f, int on)
+{
+	const akrow_t *r = row();
+	uint32_t was = r ? r->flags : 0, now = on ? was | f : was & ~f;
+	if (now == was) return 1;
+	return save(apikey_get(), now);
+}
+
+int web_off(void)        { return flag(AK_WEBOFF); }
+int web_set(int on)      { return set_flag(AK_WEBOFF, !on); }
+int web_paired(void)     { return flag(AK_PAIRED); }
+void web_set_paired(void){ set_flag(AK_PAIRED, 1); }
 
 static const char B64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
 

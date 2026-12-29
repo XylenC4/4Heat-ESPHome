@@ -83,6 +83,8 @@ static SOCKET gDns  = -1;
 static SOCKET gHttp = -1;
 static int8_t gHttpOk;     /* 1 = listening, 0 = not yet, -1 = failed */
 static uint8_t gAp;
+#define WEB_WINDOW_MS 300000u   /* web interface open after a reset, see web_blocked() */
+static uint8_t gWebWindowOver;  /* latched: g_ms wraps after 49 days */
 static uint8_t gIp[4];
 static uint8_t gDnsBuf[512];
 static uint8_t gDnsResp[512];
@@ -99,6 +101,7 @@ static void tx_done(cli_t *c, int ok);
 void portal_tick(uint32_t ms){
 	int i;
 	gNow = ms;
+	if (ms >= WEB_WINDOW_MS) gWebWindowOver = 1;
 	for (i=0;i<NCLI;i++) if (gCli[i].used && gCli[i].sending && ms - gCli[i].txat > CLI_SEND_TMO) tx_done(&gCli[i], 0);
 	for (i=0;i<NCLI;i++)
 		if (gCli[i].used && ms - gCli[i].last > CLI_STALE_MS) {
@@ -176,9 +179,17 @@ static int auth_of(cli_t *c, int he, int header)
 }
 
 /* May this client upload now? 0 = yes, else the refusal to send. */
+/* the Web interface switch in HA is off and HA is paired: everything here is
+   refused, only the ESPHome API stays. Not in the first 5 min after a reset
+   (the way back in) and not in setup mode. */
+#define WEB_OFF RESP("403 Forbidden", "The web interface is turned off in Home Assistant (switch Web interface). " \
+                "Reset the module once: it is open for 5 minutes after that.")
+static int web_blocked(void){ return !gAp && gWebWindowOver && web_off() && web_paired(); }
+
 static const char *ota_refusal(const cli_t *c, int he){
 	const char *pw; int i, n;
 	(void)pw; (void)n;
+	if (web_blocked()) return WEB_OFF;
 	if (auth_of((cli_t *)c, he, 1) != AUTH_OK) return RESP("401 Unauthorized", "Refused: log in first (or wrong password)");
 	for (i=0;i<NCLI;i++)
 		if (&gCli[i] != c && gCli[i].used && gCli[i].mode == 1)
@@ -413,6 +424,10 @@ static int page_status(char *b, int max)
 	n=sapp(b,n,max,"<h2>4Heat module</h2>");
 	if (!otapw_is_set()) n=sapp(b,n,max,"<p style='border:2px solid #c0392b;border-radius:7px;padding:9px'><b>Default password in use.</b> "
 	                                    "Anyone in your network can change settings and firmware. <a href='/update'>Set your own</a></p>");
+	if (!apikey_get()) n=sapp(b,n,max,"<p style='border:2px solid #c0392b;border-radius:7px;padding:9px'><b>ESPHome encryption is off.</b> "
+	                              "Anyone in your network can read and control the heating through the ESPHome API. <a href='/encryption'>Turn it on</a></p>");
+	if (web_off() && web_paired()) n=sapp(b,n,max,"<p style='border:2px solid #c0392b;border-radius:7px;padding:9px'><b>The web interface is turned off in Home Assistant.</b> "
+	                              "These pages close 5 minutes after the last reset.<form method='POST' action='/web-on'><button>Keep them on</button></form></p>");
 	n=sapp(b,n,max,"<p>Connected. IP: ");
 	for (i=0;i<4;i++){ n=iapp(b,n,max,gIp[i]); if(i<3) n=sapp(b,n,max,"."); }
 	n=sapp(b,n,max,"</p><p>Stove: ");
@@ -448,6 +463,9 @@ static int page_status(char *b, int max)
 	if (esphome_clients() > 0) { n=sapp(b,n,max,"connected ("); n=iapp(b,n,max,esphome_clients()); n=sapp(b,n,max,")"); }
 	else if (!esphome_ready()) n=sapp(b,n,max,"waiting until the stove datapoints are discovered");
 	else n=sapp(b,n,max,"ready, not connected");
+	n=sapp(b,n,max,"</p><p>ESPHome encryption: ");
+	n=sapp(b,n,max,apikey_get() ? "on" : "<b style='color:#c0392b'>off</b>");
+	n=sapp(b,n,max," &middot; <a href='/encryption'>Key</a> &middot; The switch <i>Web interface</i> in Home Assistant can turn these pages off.");
 	n=sapp(b,n,max,"</p><form method='POST' action='/stove-rescan'><button>Rediscover stove datapoints</button></form>"
 	               "<p>Home Assistant: add the ESPHome integration by this IP.</p>"
 	               "<p><a href='/datapoints'>All datapoints</a> &middot; <a href='/wifi'>Wi-Fi</a> &middot; <a href='/update'>Firmware update</a> &middot; <a href='/logout'>Log out</a></p>"
@@ -936,6 +954,7 @@ static int gate(cli_t *c, int he)
 	char *o = c->buf;
 	int n = 0, max = (int)sizeof(c->buf), page, w, k;
 	int pwpage = !strncmp(b, "GET /update", 11), pwset = !strncmp(b, "POST /ota-password ", 19);
+	if (web_blocked()) return resp_put(o, max, WEB_OFF);
 	/* these check the password themselves (once: a wrong one counts once) */
 	k = auth_of(c, he, !(pwset || !strncmp(b, "POST /login ", 11)));
 	{	/* a page (to be sent to the login), or data for a script? */
@@ -975,7 +994,11 @@ static void handle_request(cli_t *c)
 	c->buf[c->blen < (int)sizeof(c->buf) ? c->blen : (int)sizeof(c->buf)-1] = 0;
 
 	if ((n = gate(c, he)) > 0) { tx_start(c, n); return; }
-	if (!strncmp(c->buf, "GET /login", 10)) {
+	if (!strncmp(c->buf, "POST /web-on ", 13)) {          /* behind the login (gate) */
+		n = web_set(1) ? sapp(c->buf,0,sizeof(c->buf),"HTTP/1.0 303 See Other\r\nLocation: /\r\nConnection:close\r\n\r\n")
+		               : resp_put(c->buf, sizeof(c->buf), RESP("500 Internal Server Error", "Could not save"));
+		esphome_web_changed();
+	} else if (!strncmp(c->buf, "GET /login", 10)) {
 		n = page_login(c->buf, sizeof(c->buf));
 	} else if (!strncmp(c->buf, "POST /login ", 11)) {
 		n = do_login(c, he);
