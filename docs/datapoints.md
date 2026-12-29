@@ -151,6 +151,9 @@ values of the ESPHome set over it.
   Clima600) is bitwise by default and its bits have names; untick *Bitwise* to
   turn that off. At most 16 bitwise endpoints can have some of their bits left
   out.
+- Each ticked bit has its own gear icon: its dialog has only a **name** (unit,
+  limits, interval and bitwise belong to the byte). Empty: the name the table or
+  the byte gives it. Turning *Bitwise* off removes the names of its bits.
 
 All of this is kept in flash (`POST /dp-select`, `POST /dp-meta`). A new
 selection, name, unit, limits or bitwise disconnect Home Assistant briefly so

@@ -66,20 +66,25 @@ function row(r){r.t=0;if(!pass(r))return '';if(!r.p)H++;
 var o=r.t=document.createElement('tr'),k=document.createElement('input'),e,a=x=>{e=o.insertCell();e.textContent=x;return e};
 k.type='checkbox';k.checked=want(r);k.onchange=()=>{pick(r,k.checked);r.u&&r.u();info()};a('');e.append(k);
 a(r[0]);var m=r[4].split('=')[1];if(m){var z=document.createElement('small');z.textContent=' = '+m;e.append(z)}
-var c=C[r[0]],iv=c?c[4]:r[9],nc,g;a(c&&c[0]||r[2]||'(name)');nc=e;if(!r.p){e.title='Configure: name, unit, limits, update interval, bitwise';e.onclick=()=>want(r)&&meta(r);if(iv){var z=document.createElement('small');z.textContent=' every '+iv+' s';e.append(z)}if(c){var z=document.createElement('small');z.textContent=' (not saved)';e.append(z)}}
-a(r[3]||r[1]);a('');if(!r.p){g=GE.cloneNode(true);g.onclick=()=>meta(r);e.append(g);r.u=()=>{var y=want(r);g.style.visibility=y?'':'hidden';nc.className=y?'n':''};r.u();IC.forEach((k,w)=>{if(w&&r[0][0]!='B')return;var y=k.cloneNode(true);y.onclick=()=>op(r,w);e.append(y)})}a(lim(r));return o}
+var c=C[r[0]],iv=c?c[4]:r[9],nc,g;a(c&&c[0]||r[2]||'(name)');nc=e;e.title=r.p?'Configure: name of this bit':'Configure: name, unit, limits, update interval, bitwise';e.onclick=()=>want(r)&&meta(r);if(!r.p&&iv){var z=document.createElement('small');z.textContent=' every '+iv+' s';e.append(z)}if(c){var z=document.createElement('small');z.textContent=' (not saved)';e.append(z)}
+a(r[3]||r[1]);a('');g=GE.cloneNode(true);g.title=nc.title;g.onclick=()=>meta(r);e.append(g);r.u=()=>{var y=want(r);g.style.visibility=y?'':'hidden';nc.className=y?'n':''};r.u();if(!r.p)IC.forEach((k,w)=>{if(w&&r[0][0]!='B')return;var y=k.cloneNode(true);y.onclick=()=>op(r,w);e.append(y)});a(lim(r));return o}
 function draw(){H=0;var f=document.createDocumentFragment();R.forEach(r=>f.append(row(r)));$('t').replaceChildren(f);info()}
 /* own name, unit, limits (raw values) and update interval of an ESPHome datapoint; empty = the table's, interval empty = every round */
-async function meta(r){var h=r[4],wr=r[0][0]=='B',b=C[r[0]]||cur(r),f=[['Name',b[0],r[2]||r[0]],['Unit',b[1],r[8]],['Lowest value (raw)',b[2],r[5]],['Highest value (raw)',b[3],r[6]],['Update interval (s)',b[4],'every round, a few seconds']].map(([l,v,p])=>[l,el('input',{value:v,placeholder:p||''})]),show=f.filter((x,i)=>wr||i<2||i>3),
+async function meta(r){if(r.p)return bmeta(r);var h=r[4],wr=r[0][0]=='B',b=C[r[0]]||cur(r),f=[['Name',b[0],r[2]||r[0]],['Unit',b[1],r[8]],['Lowest value (raw)',b[2],r[5]],['Highest value (raw)',b[3],r[6]],['Update interval (s)',b[4],'every round, a few seconds']].map(([l,v,p])=>[l,el('input',{value:v,placeholder:p||''})]),show=f.filter((x,i)=>wr||i<2||i>3),
 w=el('input',{type:'checkbox',checked:b[5]=='1'});
 if(!await dlg('Apply',tx(r[0]+' in ESPHome. Empty fields: as the table has it.'+(wr?(r[7]?' Limits as raw values ('+r[7]+' = 1).':''):' Read only: no limits.')+' With an update interval the controller is asked for this value only that often (0 to 65535 s). Bitwise: also 8 on/off values (bits 0 to 7), each chosen on its own in the list below the row. Apply keeps it on this page; Save ESPHome configuration stores it (a new name, unit, limits or bitwise make Home Assistant reconnect).'),...show.map(([l,i])=>el('label',{className:'g'},l,i)),el('label',{className:'g'},'Bitwise',w)))return;
 var v=f.map(x=>x[1].value.trim());if(v.some(x=>x.includes(';')))return MS('Not applied: no ; please');if((v[2]=='')!=(v[3]==''))return MS('Not applied: both limits or none');if(!/^\d{0,5}$/.test(v[4])||+v[4]>65535)return MS('Not applied: update interval 0 to 65535 s');
 v.push(w.checked?'1':'0');if(v.join(';')==cur(r).join(';'))delete C[r[0]];else C[r[0]]=v;ed();draw();MS(C[r[0]]?'Applied to '+r[0]+'. Not saved yet: Save ESPHome configuration stores it.':r[0]+' is as the module has it.')}
+/* a bit of a bitwise datapoint: only its own name (unit, limits, interval and bitwise belong to the byte) */
+async function bmeta(r){var b=C[r[0]]||cur(r),i=el('input',{value:b[0],placeholder:r[2]});
+if(!await dlg('Apply',tx(r[0]+': bit '+r[0].split('.')[1]+' of '+r.p[0]+' in ESPHome, an on/off value. Empty: the name the table or the byte gives it. Apply keeps it on this page; Save ESPHome configuration stores it (a new name makes Home Assistant reconnect).'),el('label',{className:'g'},'Name',i)))return;
+var v=i.value.trim();if(v.includes(';'))return MS('Not applied: no ; please');v=[v,'','','','','0'];
+if(v.join(';')==cur(r).join(';'))delete C[r[0]];else C[r[0]]=v;ed();draw();MS(C[r[0]]?'Applied to '+r[0]+'. Not saved yet: Save ESPHome configuration stores it.':r[0]+' is as the module has it.')}
 /* unsaved changes, kept in this browser until saved or undone (localStorage 'dpedit'): P = ticks, C = configuration "name, unit, lo, hi, interval, bitwise" */
 var EK='dpedit',ed=()=>{try{localStorage.setItem(EK,JSON.stringify({P,C}))}catch(e){}},nE=()=>Object.keys(P).length+Object.keys(C).length,E0;
 try{E0=JSON.parse(localStorage.getItem(EK));if(E0){P=E0.P||{};C=E0.C||{}}}catch(e){}E0=nE();
 /* what the module has for a row, as the dialog shows it */
-var cur=r=>{var h=r[4];return[h.includes('n')?r[2]:'',h.includes('u')?r[8]:'',h.includes('l')?r[5]:'',h.includes('l')?r[6]:'',r[9]||'',h.includes('w')?'1':'0']};
+var cur=r=>{var h=r[4];if(r.p)return[h.includes('n')?r[2]:'','','','','','0'];return[h.includes('n')?r[2]:'',h.includes('u')?r[8]:'',h.includes('l')?r[5]:'',h.includes('l')?r[6]:'',r[9]||'',h.includes('w')?'1':'0']};
 /* the ticks first (removals first), then the configuration of each datapoint that is in the selection */
 async function save(){var k=Object.keys(P).sort((a,b)=>P[a]-P[b]),n=ids().size,i,c,ok=0,no=[],rc=0,W=new Set(R.filter(want).map(r=>r[0]));if(!nE())return MS('Nothing edited');
 if(k.length){if(n<1||n>S[4])return MS('Not saved: '+n+' endpoints selected, 1 to '+S[4]+' are possible');

@@ -531,8 +531,9 @@ static int dp_row(char *b, int n, int max, uint32_t key, int num, int32_t v, con
 	if (bw) for (k=0;k<8;k++) {   /* also before the first value: the page shows what is chosen */
 		b[n++] = DP_LETTER(key); n=iapp(b,n,max,(int)DP_ID(key));
 		b[n++]='.'; b[n++]=(char)('0'+k); b[n++]=';'; if (num) b[n++]=(char)('0'+((uint32_t)v>>k&1u)); b[n++]=';';
-		if (tb && d->opts) n=sapp(b,n,max,d->opts[k].text); else { n=sapp(b,n,max,"Bit "); b[n++]=(char)('0'+k); }
-		n=sapp(b,n,max, !num ? ";;" : (uint32_t)v>>k&1u ? ";on;" : ";off;"); if (dp >= 0 && stove_bit_on(dp, k)) b[n++]='e'; b[n++]='b'; b[n++]='\n';
+		{ const char *ob = dpname_get(DP_BITKEY(key, k));
+		  if (ob) n=sapp(b,n,max,ob); else if (tb && d->opts) n=sapp(b,n,max,d->opts[k].text); else { n=sapp(b,n,max,"Bit "); b[n++]=(char)('0'+k); }
+		  n=sapp(b,n,max, !num ? ";;" : (uint32_t)v>>k&1u ? ";on;" : ";off;"); if (dp >= 0 && stove_bit_on(dp, k)) b[n++]='e'; b[n++]='b'; if (ob) b[n++]='n'; b[n++]='\n'; }
 	}
 	return n;
 }
@@ -664,7 +665,16 @@ static int dp_edit(cli_t *c, int he, int name)
 			if (x != fl[5] || iv > DPIV_MAX) { q = 0; r = RESP("400 Bad Request", "Not saved: update interval 0 to 65535 s"); }
 			else q = 5;
 		}
-		if (q == 5 && fl[0] == 6 && stove_parse_key(f[0], &key) && stove_find(key) >= 0 && (fl[3] > 0) == (fl[4] > 0)) {
+		if (q == 5 && fl[0] == 8 && f[0][6] == '.' && f[0][7] >= '0' && f[0][7] <= '7' && stove_parse_key(f[0], &key) && stove_find(key) >= 0) {
+			if (!stove_bitwise(key)) r = RESP("400 Bad Request", "Not saved: the datapoint is not bitwise");
+			else if (fl[2] || fl[3] || fl[4] || iv || bw > 0) r = RESP("400 Bad Request", "Not saved: a bit has only a name");
+			else {
+				k = dpname_set_meta(DP_BITKEY(key, f[0][7] - '0'), f[1], fl[1], "", 0, 0, 0, 0, 0, 0);
+				if (!k) esphome_renamed();
+				r = !k ? RESP("200 OK", "Saved. Home Assistant reconnects.") : k == 1 ? RESP("200 OK", "Saved.") : k == -2 ? RESP("409 Conflict", "All 128 places are used") :
+				    RESP("400 Bad Request", "Not saved: name at most 32 characters (umlauts count twice), no ;");
+			}
+		} else if (q == 5 && fl[0] == 6 && stove_parse_key(f[0], &key) && stove_find(key) >= 0 && (fl[3] > 0) == (fl[4] > 0)) {
 			for (x = 0; x < 2; x++) {
 				const char *t = f[3 + x]; int m = fl[3 + x], y = 0, neg = m && t[0] == '-';
 				for (y = neg; y < m && t[y] >= '0' && t[y] <= '9' && y < 7; y++) lv[x] = lv[x] * 10 + (t[y] - '0');
@@ -677,6 +687,7 @@ static int dp_edit(cli_t *c, int he, int name)
 				if (bw < 0) bw = was;                  /* not given: as it is */
 				k = dpname_set_meta(key, f[1], fl[1], f[2], fl[2], fl[3] > 0, lv[0], lv[1], iv, bw != (d && (d->flags & DPF_BITS)));
 				if (k >= 0 && stove_bitwise(key) != was) stove_bits_all(key);   /* all 8 bits and the byte */
+				if (k >= 0 && was && !stove_bitwise(key)) for (x = 0; x < 8; x++) if (dpname_get(DP_BITKEY(key, x))) { dpname_set_meta(DP_BITKEY(key, x), "", 0, "", 0, 0, 0, 0, 0, 0); k = 0; }
 				if (!k) esphome_renamed();
 				r = !k ? RESP("200 OK", "Saved. Home Assistant reconnects.") : k == 1 ? RESP("200 OK", "Saved.") : k == -2 ? RESP("409 Conflict", "All 128 places are used") :
 				    RESP("400 Bad Request", "Not saved: name at most 32, unit at most 10 characters (umlauts count twice), no ;, lowest limit first");

@@ -79,7 +79,7 @@
 #define KEY_LED_BRIGHTNESS 12u
 #define KEY_CLIMATE    13u
 #define KEY_WEB        14u
-#define KEY_BIT(key, b) ((key) | 0x00800000u | (uint32_t)(b) << 20)   /* bit b of a datapoint */
+#define KEY_BIT(key, b) DP_BITKEY(key, b)   /* bit b of a datapoint (stove.h) */
 #define KEY_NUMBER_BIT 0x80000000u   /* control (number/select) = datapoint key | bit 31 */
 #define SC_MEASUREMENT 1
 #define EC_CONFIG      1
@@ -322,18 +322,19 @@ static void list_dp(apicli_t *c, pbuf *p, int j){
 	}
 }
 
-/* the table's names for a DPF_BITS datapoint, else "<name> bit 3" */
+/* the bit's own name, else the table's names for a DPF_BITS datapoint, else "<name> bit 3" */
 static void list_bit(apicli_t *c, int j, int b){
 	const dpinfo_t *i = dp_info(j);
 	int tb = i && (i->flags & DPF_BITS) && i->opts;
-	const char *own = dpname_get(g_dp[j].key);
+	const char *own = dpname_get(g_dp[j].key), *ob = dpname_get(DP_BITKEY(g_dp[j].key, b));
 	char oid[24], name[DPNAME_LEN + 8];
 	pbuf p;
 	if (!stove_bit_on(j, b)) return;
 	pb_init(&p, gScratch, sizeof(gScratch));
 	if (i) strcpy(oid, i->oid); else dp_label(oid, g_dp[j].key, 1);
 	strcat(oid, "_0"); oid[strlen(oid)-1] = (char)('0' + b);
-	if (tb) strcpy(name, i->opts[b].text);
+	if (ob) strcpy(name, ob);
+	else if (tb) strcpy(name, i->opts[b].text);
 	else {
 		if (own) strcpy(name, own); else if (i) strcpy(name, i->name); else dp_label(name, g_dp[j].key, 0);
 		strcat(name, " bit 0"); name[strlen(name)-1] = (char)('0' + b);
@@ -341,7 +342,7 @@ static void list_bit(apicli_t *c, int j, int b){
 	pb_string(&p, 1, oid);
 	pb_fixed32(&p, 2, KEY_BIT(g_dp[j].key, b));
 	pb_string(&p, 3, name);
-	pb_opt_bool(&p, 7, tb && !stove_user_set() && !(i->min >> b & 1));   /* disabled_by_default */
+	pb_opt_bool(&p, 7, tb && !ob && !stove_user_set() && !(i->min >> b & 1));   /* disabled_by_default */
 	enq(c, MT_LIST_BINARY, gScratch, p.len);
 }
 static void send_bit_state(apicli_t *c, int j, int b){

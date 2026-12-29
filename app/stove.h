@@ -17,6 +17,9 @@
 #define DP_KEY(letter, id)  (((uint32_t)(uint8_t)(letter) << 24) | ((uint32_t)(id) & 0xFFFFFFu))
 #define DP_LETTER(key)      ((char)((key) >> 24))
 #define DP_ID(key)          ((uint32_t)(key) & 0xFFFFFFu)
+/* bit b (0-7) of a datapoint: its own name (dpname) and its Home Assistant entity; IDs stay below 0x100000 */
+#define DP_BITKEY(key, b)   ((uint32_t)(key) | 0x00800000u | (uint32_t)(b) << 20)
+#define DP_BASEKEY(key)     ((uint32_t)(key) & ~0x00F00000u)
 
 typedef struct {
 	uint32_t key;

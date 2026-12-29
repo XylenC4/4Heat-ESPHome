@@ -140,7 +140,7 @@ int dpname_set_meta(uint32_t key, const char *s, int n, const char *u, int un, i
 	if (i < 0) {
 		if (!keep) return 1;                   /* nothing to save, nothing changed */
 		for (i = 0; i < DPNAME_MAX && slot_ok(&SLOTS[i]); i++) { }
-		if (i == DPNAME_MAX) for (i = 0; i < DPNAME_MAX && stove_find(SLOTS[i].key) >= 0; i++) { }
+		if (i == DPNAME_MAX) for (i = 0; i < DPNAME_MAX && stove_find(DP_BASEKEY(SLOTS[i].key)) >= 0; i++) { }
 		if (i == DPNAME_MAX) return -2;
 	}
 	r = i / PER_ROW * PER_ROW;
