@@ -11,8 +11,10 @@ interface. Bare-metal C, no RTOS.
 
 - **Home Assistant** through the ESPHome native API, with optional encryption:
   no cloud, no MQTT broker, no plugin. → [Home Assistant](docs/home-assistant.md)
-- **Finds the controller's datapoints by itself**, names the known ones, and
-  lets you name and choose the rest. → [Datapoints](docs/datapoints.md)
+- **Finds the controller's datapoints by itself**, asking only the IDs known to
+  matter for the connected device (a Clima600 in about 30 seconds), names the
+  known ones, and lets you name and choose the rest.
+  → [Datapoints](docs/datapoints.md#discovery)
 - **Reads and writes settings**, and saves and restores all of them.
   → [Datapoints](docs/datapoints.md#the-datapoints-page)
 - **Tiemme Clima600** heating controller support, read-only in Home Assistant.

@@ -15,8 +15,10 @@
   [Web interface switch](home-assistant.md#web-interface-switch) in Home
   Assistant can turn the web server off (it runs for 5 min after a reset, with
   a *Keep them on* button);
-- a *Rediscover stove datapoints* button; while a discovery waits for the
-  `/datapoints` page (which keeps the list), it says so;
+- a *Rediscover stove datapoints* button: a discovery with the
+  [ID list](datapoints.md#discovery) of the connected board, then the
+  `/datapoints` page (another list: [Start a discovery](datapoints.md#start-a-discovery));
+  while a discovery waits for that page (which keeps the list), it says so;
 - links to *All datapoints*, *Wi-Fi*, *Firmware update* and *Log out*;
 - links to the [research tools](research-tools.md) *Probe scan* and *Listen mode*
   (not in a build with `-DNO_RESEARCH`).
@@ -35,6 +37,10 @@
 | `GET /scan.txt?from=N` | the discovery's answers from number N on; frees those before N (what the `/datapoints` page collects) |
 | `GET /wifilog.txt` | the [Wi-Fi log](wifi.md#wi-fi-log) |
 | `GET /probe.txt`, `GET /sniff.txt` | [research tools](research-tools.md) |
+
+A discovery with an own list: `POST /stove-rescan` with the header
+`X-Range: B20000-20197 J30000-30255` (answers `Discovery started: N IDs.`, or
+400 with the reason); without the header it uses the connected board's list.
 
 All of them except `/page.txt` and `/home.svg` need a [login](login-and-password.md) (or the password header).
 

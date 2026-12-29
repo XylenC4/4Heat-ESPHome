@@ -24,7 +24,7 @@ place. All other endpoints keep their raw names.
 |-------|-------|-----|
 | product | `SYEVO0000552` | answer to `C` |
 | version | 1 | answer to `E` |
-| revision | 0102 (unconfirmed) | it answers `G10000` with `H10102`: the first digit of the ID, then `0102`, value 0; the meaning of `0102` is not confirmed |
+| revision | 0102 (unconfirmed) | it answers every `G` ID with `H10102`: the first digit of the ID, then `0102`, value 0; the meaning of `0102` is not confirmed |
 | firmware, date | not reported | it never answers `R` or `T` |
 
 It shows its firmware (e.g. `FTC1009000005.1.6`) only on its own display at

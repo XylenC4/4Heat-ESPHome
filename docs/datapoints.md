@@ -83,20 +83,34 @@ Like the original module, nothing about the stove is hardcoded.
 - A silent stove only marks the values unknown.
 - *Rediscover stove datapoints* on the status page starts a new discovery with
   the list of the connected board.
-- On the `/datapoints` page, choose a list (the connected board's is marked
-  "connected") or type your own, e.g. `B20000-20197 J30000-30255 D10000`
-  (ranges with `-`, separated by spaces or commas; at most 48 ranges, all
-  within *Everything*), then *Start discovery*. It replaces the discovery kept
-  in the browser; the list is kept in the browser for next time. A discovery
-  that is running starts again with the new list.
+- Another list, or your own: [Start a discovery](#start-a-discovery) on the
+  `/datapoints` page.
 
-> Seen on one real stove board: it answers 5197 of the 7000 IDs. Its settings
-> are B20001–B20197; the read-only IDs are only 256 values, repeated every 256
-> IDs, with I4xxxx showing them in binary and I5xxxx times 100. The names in the
-> known table do not all fit it: temperatures that change while it heats are at
-> J30070–J30073, while J30005, J30006 and J30017 stay 0.
+> Seen on a Clima600 with *Everything*: it answers 5197 of the 7000 `B` and `J`
+> IDs. Its settings are B20001–B20197; the read-only IDs are only 256 values,
+> repeated every 256 IDs (J4xxxx and J5xxxx in other formats). The names of
+> the stove table do not fit it; it has a [table of its own](clima600.md). This
+> is why its list asks only 457 IDs.
 
 ## The `/datapoints` page
+
+### Start a discovery
+
+The row under the save buttons chooses what a discovery asks:
+
+- the list: *Clima600*, *4Heat stoves* or *Everything* (see
+  [Discovery](#discovery)); the connected board's list is marked
+  "(connected)" and chosen when you open the page;
+- or your own IDs in the text field, in the letters the page shows, e.g.
+  `B20000-20197 J30000-30255 D10000`: ranges with `-`, separated by spaces or
+  commas, at most 48 ranges, all within *Everything*; overlapping ranges are
+  joined. Changing the text makes it *Own list*.
+
+*Start discovery* asks after a confirm, because the new discovery replaces the
+one kept in the browser. A running discovery starts again with the new list.
+The list you started last is kept in the browser for next time. Anything
+outside *Everything*, or text the module cannot read, is refused with a
+message. A discovery only reads; nothing is written to the controller.
 
 ### Filters
 

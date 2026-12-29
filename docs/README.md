@@ -18,7 +18,7 @@ Everything about the firmware, one topic per page. New here? Start with
 
 | Page | What it covers |
 |------|----------------|
-| [Datapoints](datapoints.md) | serial protocol, discovery, IDs and formats, `/datapoints`, reading and writing, backup and restore |
+| [Datapoints](datapoints.md) | serial protocol, discovery and its ID lists per device, IDs and formats, `/datapoints`, reading and writing, backup and restore |
 | [Clima600](clima600.md) | the Tiemme Clima600 heating controller |
 | [Research tools](research-tools.md) | probe scan and listen mode |
 
