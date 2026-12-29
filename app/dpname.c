@@ -40,8 +40,24 @@ static void move_from(uint32_t from)
 	}
 }
 
+extern const volatile uint32_t g_boot_mark;   /* flash.ld.in */
+
+/* Names are moved only from places that cannot hold a firmware under the
+   bootloader there (flash_map.h). The new place may still hold the list of
+   1.16/1.17's discovery: without a valid entry it is erased once. */
 void dpname_move(void)
 {
+	uint32_t a;
+	int i, any = 0;
+	if (g_boot_mark == BOOT_MARK4) return;   /* all moved before this bootloader came */
+	for (i = 0; i < DPNAME_MAX; i++) any |= slot_ok(&SLOTS[i]);
+	if (!any) for (a = DPNAME_BASE; a < DPNAME_BASE + DPNAME_MAX * 64u; a += FLASH_ROW_SZ) {
+		const uint32_t *w = (const uint32_t *)a; int k;
+		for (k = 0; k < 64 && w[k] == 0xFFFFFFFFu; k++) { }
+		if (k < 64) nvm_erase_row(a);
+	}
+	move_from(DPNAME_MAP3);               /* 1.16, 1.17 */
+	if (g_boot_mark == BOOT_MARK3) return;   /* the older places are in BOOT0/BOOT1 there */
 	move_from(DPNAME_OLD);                /* up to 1.10.4 */
 	move_from(DPNAME_PREV);               /* up to 1.15 */
 }

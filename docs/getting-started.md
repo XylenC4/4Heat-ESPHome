@@ -10,7 +10,7 @@ Requires `arm-none-eabi-gcc` and `python3`.
 tools/fetch_driver.sh          # fetch the ATWINC host driver (Arduino WiFi101) into vendor/
 ./build_boot.sh                # -> images/boot.bin   (bootloader @ 0x00000)
 ./build.sh                     # -> build/fw.bin      (application for both slots)
-                               #    app/www/*.html are gzip-compressed into app/pages.h first
+                               #    every page (app/www/*.html) is gzip-compressed into app/pages.h first
 ```
 
 ## 2. Flash over SWD (first time)

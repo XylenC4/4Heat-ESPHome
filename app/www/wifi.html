@@ -1,0 +1,21 @@
+<style>table{width:100%;font-size:14px}td{padding:3px;border-bottom:1px solid #ddd}td input{width:auto}</style>
+<h2>Wi-Fi</h2><p id=i></p><table id=t></table>
+<input type=password id=p placeholder='Upload password'><button onclick=v()>Save &amp; restart</button><p id=s></p>
+<div id=l></div><p><a href='/'>&larr; Back</a></p>
+<script>var $=x=>document.getElementById(x),C;
+/* one selectable row per access point of our network plus "Automatic" for all */
+function w(k,a){var o=$('t').insertRow(),c=o.insertCell();if(k){var r=document.createElement('input');r.type='radio';r.name='a';r.value=k;r.checked=k==C[3];c.append(r)}a.forEach(x=>o.insertCell().textContent=x)}
+function v(){var a=document.querySelector('[name=a]:checked');if(a)fetch('/wifi-ap',{method:'POST',headers:{'X-OTA-Password':$('p').value,'X-AP':a.value}}).then(r=>r.text()).then(x=>$('s').textContent=x)}
+fetch('/networks.txt').then(r=>r.text()).then(x=>{var l=x.trim().split('\n').map(y=>y.split(';')),g={};C=l.shift();
+$('i').textContent='Connected to '+C[0].slice(1)+', '+C[1]+' dBm, DNS '+(C[2]=='1'?'ok':'no answer');
+l.sort((a,b)=>b[2]-a[2]).forEach(r=>{var s=r.slice(4).join(';');(g[s]=g[s]||[]).push(r)});
+var m=C.slice(4).join(';');g[m]=g[m]||[];
+Object.keys(g).sort((a,b)=>(b==m)-(a==m)).forEach(s=>{var q=g[s],u=s==m;if(u||q[1])w(u&&'auto',[s+' - Automatic',q.length+' APs',q[0]?q[0][2]+' dBm':'']);q.forEach(r=>w(u&&r[0],[s,r[0]+' ch '+r[1],r[2]+' dBm']))})});
+/* the Wi-Fi log */
+(()=>{var L=$('l'),N=0,D=a=>new Date(Date.now()-a*1e3).toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+function T(h,R,z){var e=document.createElement('h3'),t=document.createElement('table'),m;e.textContent=h;L.append(e,t);R.slice(0,z).forEach(r=>{var o=t.insertRow();r.forEach(x=>o.insertCell().textContent=x)});
+if(R.length>z){m=document.createElement('p');m.innerHTML='<a href=/wifilog.txt>All '+(R.length)+' entries</a>';L.append(m)}}
+function go(){fetch('/wifilog.txt').then(r=>r.text()).then(x=>{var l=x.trim().split('\n').map(y=>y.split(';'));L.textContent='';
+T('Wi-Fi log',l.filter(r=>r[0]=='E').map(r=>[D(r[1]),r.slice(2).join(';')]),20);
+T('Connection, every 2 min',[['From','Signal (dBm)','Router pings','Web requests']].concat(l.filter(r=>r[0]=='S').map(r=>[D(r[1]),r[3]=='0'?'-':r[2]==r[3]?r[2]:r[2]+' to '+r[3],r[4]+' ok'+(r[5]>0?', '+r[5]+' lost':''),r[7]==r[8]?r[7]:r[7]+', '+r[8]+' answered'])),31)
+}).catch(e=>{if(N++<2)setTimeout(go,2e3);else L.textContent='Log failed: '+e.message})}go()})()</script>

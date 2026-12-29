@@ -71,10 +71,32 @@ new names and the end of BOOT1.
 
 ## 1.17: the datapoint list moves to the browser
 
-1.17 needs the 103 KB slots (1.16). It keeps the chosen set, the names and all
+1.17 needs the 103 KB slots of 1.16. It keeps the chosen set, the names and all
 settings, and does not discover again. It no longer keeps the list of the last
 discovery in flash: a new discovery hands its answers to the `/datapoints` page,
 which keeps them in the browser (see [Datapoints](datapoints.md#discovery)).
+
+## To the 116 KB slots (1.18)
+
+1.18 joins the free space to the slots: 116 KB each, BOOT1 moves to `0x1F000`
+and the names to `0x3C000` (see the [flash map](hardware.md#flash-map)). The new
+BOOT1 covers the old place of the names, so the order matters:
+
+1. Upload 1.18 over Wi-Fi as usual (under 103 KB). It starts in the other
+   slot and moves the names to `0x3C000`.
+2. Upload 1.18 once more, so that it runs in **BOOT0**. `/stove.txt` shows
+   `boot=0`.
+3. Only then write the new bootloader (`images/boot.bin` from
+   `./build_boot.sh`) to `0x0` over SWD, e.g. with the
+   [ESP32 bridge](esp32-swd-bridge.md): `POST /flash?addr=0x0`. Read it back
+   before resetting. It starts 1.18 in BOOT0.
+4. From now on uploads may be up to 116 KB. The first one goes to the new
+   BOOT1; until then 5 presses of the reset button do not go back (the old
+   BOOT1 is no longer where the bootloader looks).
+
+Under the 1.16 bootloader 1.18 accepts only files up to 103 KB, and `mkota.py`
+says when a build is bigger. With the ESP32 bridge, steps 1 and 2 can also be
+one write of `build/fw_a.bin` to `0x2000`.
 
 Updating from 1.10.4 or older needs the new bootloader first, see
 [Getting started](getting-started.md#updating-from-1104-or-older).

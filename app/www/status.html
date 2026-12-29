@@ -1,0 +1,19 @@
+<h2>4Heat module</h2><div id=w></div><p id=ip>Loading&hellip;</p><p id=st></p><p id=co hidden></p><p id=ha></p><p id=en></p>
+<form method=POST action=/stove-rescan><button>Rediscover stove datapoints</button></form>
+<p>Home Assistant: add the ESPHome integration by this IP.</p>
+<p><a href=/datapoints>All datapoints</a> &middot; <a href=/wifi>Wi-Fi</a> &middot; <a href=/update>Firmware update</a> &middot; <a href=/logout>Log out</a></p>
+<p id=rs hidden><small>Research: <a href=/probe>Probe scan</a> &middot; <a href=/sniff>Listen mode</a></small></p>
+<script>var $=x=>document.getElementById(x),B="<p style='border:2px solid #c0392b;border-radius:7px;padding:9px'>";
+/* /status.txt: key=value per line */
+fetch('/status.txt').then(r=>{if(r.status==401)location='/login';return r.text()}).then(t=>{var s={},w='',i,c;t.split('\n').forEach(l=>{var k=l.indexOf('=');if(k>0)s[l.slice(0,k)]=l.slice(k+1)});
+if(s.pw=='0')w+=B+"<b>Default password in use.</b> Anyone in your network can change settings and firmware. <a href='/update'>Set your own</a></p>";
+if(s.enc=='0')w+=B+"<b>ESPHome encryption is off.</b> Anyone in your network can read and control the heating through the ESPHome API. <a href='/encryption'>Turn it on</a></p>";
+if(s.weboff=='1')w+=B+"<b>The web interface is turned off in Home Assistant.</b> These pages close 5 minutes after the last reset.<form method='POST' action='/web-on'><button>Keep them on</button></form></p>";
+$('w').innerHTML=w;$('ip').textContent='Connected. IP: '+s.ip;
+var st=$('st');st.textContent='Stove: ';
+if(s.scan=='1'){st.append('discovering datapoints, '+s.pct+'% (found '+s.hits+')');if(s.wait=='1'){st.append('. Waiting for the browser: open ');st.append(Object.assign(document.createElement('a'),{href:'/datapoints',textContent:'All datapoints'}));st.append(', it keeps the list')}if(s.present=='1')st.append('; '+s.dps+' datapoints for ESPHome')}
+else st.append(s.present=='1'?'connected, '+s.dps+' datapoints':'not answering ('+s.dps+' datapoints remembered)');
+if(s.info0!==undefined){c=[];for(i=0;i<5;i++)c.push(['product','version','revision','firmware','date'][i]+' '+(s['info'+i]==''?'not reported':s['info'+i]+(s['u'+i]=='1'?' (unconfirmed)':'')));$('co').textContent='Controller: '+(s.clima=='1'?'Clima600, ':'')+c.join(', ');$('co').hidden=false}
+$('ha').textContent='Home Assistant (ESPHome API): '+(+s.ha>0?'connected ('+s.ha+')':s.haready=='1'?'ready, not connected':'waiting until the stove datapoints are discovered');
+$('en').innerHTML='ESPHome encryption: '+(s.enc=='1'?'on':"<b style='color:#c0392b'>off</b>")+" &middot; <a href='/encryption'>Key</a> &middot; The switch <i>Web interface</i> in Home Assistant can turn these pages off.";
+$('rs').hidden=s.research!='1'}).catch(e=>$('ip').textContent='Failed: '+e.message)</script>

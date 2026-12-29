@@ -1,0 +1,5 @@
+<h2>4Heat</h2><p>Log in to use the module.</p>
+<input type=password id=p autofocus placeholder=Password><button id=b>Log in</button><p id=m></p>
+<p id=f hidden><a href='/update'>Forgot the password? Set a new one</a></p>
+<script>var $=x=>document.getElementById(x);function go(){fetch('/login',{method:'POST',headers:{'X-OTA-Password':$('p').value}}).then(r=>r.text().then(t=>{if(r.ok)location='/';else $('m').textContent=t})).catch(e=>$('m').textContent='Failed: '+e.message)}
+$('b').onclick=go;$('p').onkeydown=e=>{if(e.key=='Enter')go()};fetch('/page.txt').then(r=>r.text()).then(t=>$('f').hidden=!/ap=1/.test(t))</script>

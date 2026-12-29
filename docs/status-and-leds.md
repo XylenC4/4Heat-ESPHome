@@ -25,13 +25,20 @@
 
 | Request | Content |
 |---------|---------|
+| `GET /status.txt` | what the status page shows, `key=value` per line |
+| `GET /apikey.txt` | the ESPHome encryption key, or `off` |
+| `GET /page.txt` | `pw= ap= auth=`: password set, setup mode, logged in (for the login and password pages; needs no login) |
 | `GET /stove.txt` | link state (incl. confirmed/failed writes and `ha=` connected API clients), slots (see [Firmware update](firmware-update.md#which-version-runs)), every raw value |
 | `GET /datapoints.txt` | the ESPHome set with live values, then the text answers; first line: discovery state |
 | `GET /scan.txt?from=N` | the discovery's answers from number N on; frees those before N (what the `/datapoints` page collects) |
 | `GET /wifilog.txt` | the [Wi-Fi log](wifi.md#wi-fi-log) |
 | `GET /probe.txt`, `GET /sniff.txt` | [research tools](research-tools.md) |
 
-All of them need a [login](login-and-password.md) (or the password header).
+All of them except `/page.txt` need a [login](login-and-password.md) (or the password header).
+
+Every page is a fixed file in `app/www/`, gzip-compressed into the firmware at
+build time (`tools/mkpages.py`) and sent as it is; its script loads the live
+values from these lists.
 
 ## LEDs
 

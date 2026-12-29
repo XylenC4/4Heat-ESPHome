@@ -6,7 +6,7 @@ OUT=build
 mkdir -p "$OUT" images
 CC=arm-none-eabi-gcc
 CFLAGS="-mcpu=cortex-m0plus -mthumb -Os -g -ffreestanding -fno-common \
- -ffunction-sections -fdata-sections -Wall -Iapp"
+ -ffunction-sections -fdata-sections -Wall -Iapp -DBOOTLOADER"
 SRCS="boot/boot.c app/cfg.c app/nvm.c app/slot.c"
 OBJS=""
 for s in $SRCS; do

@@ -5,17 +5,21 @@
 #define BOOT_BASE     0x00000000u
 #define BOOT_SIZE     0x00002000u          /* 8 KiB  */
 #define APP_BASE      0x00002000u
-/* Bootloader | BOOT0 | BOOT1 | data (names, discovery list, settings).
-   Up to 1.15 the slots had 95 KiB, with the names between them and a 42 KiB
-   list. A bootloader with BOOT_MARK3 knows the 103 KiB slots; with an older
-   one the app keeps to APP_MAX_OLD (ota.c), so every mix still updates.     */
-#define APP_MAX       0x00019C00u          /* 103 KiB, also LENGTH in flash.ld.in */
-#define APP_MAX_OLD   0x00017C00u          /* 95 KiB: slots of a bootloader without BOOT_MARK3 */
-#define STAGE_BASE    0x0001BC00u          /* second firmware slot, as big as the first at APP_BASE */
-#define DPNAME_BASE   0x00035800u          /* 8 KiB: names given to endpoints */
-#define DPNAME_PREV   0x00019C00u          /* their place up to 1.15 (now in BOOT0): moved at the start */
-#define SCAN_BASE     0x00037800u          /* 26 KiB: list of the last discovery */
-#define SCAN_END      0x0003E000u
+/* Bootloader 8 KiB | BOOT0 116 KiB | BOOT1 116 KiB | names 8 KiB | settings 8 KiB.
+   The bootloader's mark (BOOT_MARK4 since 1.18) says which slots it has; the
+   app takes address and size of the other slot from it (ota.c), so it runs
+   and updates under every bootloader:
+     BOOT_MARK4  BOOT1 at 0x1F000, 116 KiB each
+     BOOT_MARK3  BOOT1 at 0x1BC00, 103 KiB each (1.16, 1.17)
+     BOOT_MARK   BOOT1 at 0x1BC00,  95 KiB each (up to 1.15)              */
+#define APP_MAX       0x0001D000u          /* 116 KiB, also LENGTH in flash.ld.in */
+#define APP_MAX3      0x00019C00u          /* 103 KiB: slots of a BOOT_MARK3 bootloader */
+#define APP_MAX_OLD   0x00017C00u          /* 95 KiB: slots of a BOOT_MARK bootloader */
+#define STAGE_BASE    0x0001F000u          /* BOOT1, as big as BOOT0 at APP_BASE */
+#define STAGE_PREV    0x0001BC00u          /* BOOT1 of the older bootloaders */
+#define DPNAME_BASE   0x0003C000u          /* 8 KiB: names, units, limits (dpname.h) */
+#define DPNAME_MAP3   0x00035800u          /* their place in 1.16 and 1.17 (in BOOT1 now): moved at the start */
+#define DPNAME_PREV   0x00019C00u          /* up to 1.15 */
 
 /* Up to 1.10.4 the staging area began at 0x20000 and held the list too. The
    bootloader looks in both places. The app uploads to the old place unless the
@@ -25,6 +29,7 @@
 #define DPNAME_OLD    0x0001E000u
 #define BOOT_MARK     0x3250414Du          /* two slots of 95 KiB */
 #define BOOT_MARK3    0x3350414Du          /* two slots of 103 KiB */
+#define BOOT_MARK4    0x3450414Du          /* two slots of 116 KiB */
 
 /* An upload goes to the slot that is not running and is started from there. The
    firmware is linked for BOOT0; the file brings a list of the addresses to

@@ -7,7 +7,7 @@
 
 #define PE_MAGIC 0xA6u
 #define PER_ROW  (256u / sizeof(probeent_t))
-#define PROBE_MAX ((APP_MAX / 256u - 1u) * PER_ROW)    /* last row stays erased: the end mark */
+#define PROBE_MAX ((ota_slot_max() / 256u - 1u) * PER_ROW)    /* last row stays erased: the end mark */
 
 extern int ota_own_slot(void);
 extern int portal_ota_busy(void);
@@ -130,7 +130,7 @@ probeent_t probe_get(uint32_t i)
 
 /* ---------------- listen mode ---------------- */
 #define SN_PER_ROW (256u / sizeof(sniffent_t))
-#define SN_MAX     ((APP_MAX / 256u - 1u) * SN_PER_ROW - 1u)
+#define SN_MAX     ((ota_slot_max() / 256u - 1u) * SN_PER_ROW - 1u)
 
 uint8_t  g_sniff_on;
 uint32_t g_sniff_baud;

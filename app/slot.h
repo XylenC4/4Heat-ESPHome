@@ -16,7 +16,13 @@ typedef struct {
 	uint32_t check;
 } slotrec_t;
 
+#ifdef BOOTLOADER
 #define SLOT_ADDR(i) ((i) ? STAGE_BASE : APP_BASE)
+#else                           /* the app may run under an older bootloader */
+uint32_t ota_slot_addr(int i);
+uint32_t ota_slot_max(void);
+#define SLOT_ADDR(i) ota_slot_addr(i)
+#endif
 
 /* Resets counted by the bootloader, cleared by the app once it runs. In RAM that
    survives a reset (not a power cut), above the app's .noinit. */

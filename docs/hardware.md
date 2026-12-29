@@ -57,13 +57,16 @@ An ESP32-C6 left inside the case gives SWD over Wi-Fi: see
 
 ## Flash map
 
-| Address   | Region |
+| Address   | Size   | Region |
+|-----------|--------|--------|
+| `0x00000` | 8 KB   | bootloader |
+| `0x02000` | 116 KB | BOOT0: firmware |
+| `0x1F000` | 116 KB | BOOT1: firmware |
+| `0x3C000` | 8 KB   | your names, units and limits of ESPHome datapoints |
+| `0x3E000` | 8 KB   | settings, row by row below, and the EEPROM area |
+
+| Address   | Settings row |
 |-----------|--------|
-| `0x00000` | bootloader (8 KB) |
-| `0x02000` | BOOT0: firmware (103 KB) |
-| `0x1BC00` | BOOT1: firmware (103 KB) |
-| `0x35800` | your names, units and limits of ESPHome datapoints (8 KB) |
-| `0x37800` | free (26 KB; up to 1.16 the list of the last discovery, now kept by the browser) |
 | `0x3E000` | config (Wi-Fi credentials) |
 | `0x3E400` | remembered stove datapoints |
 | `0x3E800` | web password (salted SHA-256) |
@@ -74,7 +77,13 @@ An ESP32-C6 left inside the case gives SWD over Wi-Fi: see
 | `0x3EF00` | ESPHome API encryption key |
 | `0x3F000` | reserved (EEPROM emulation area set in the NVM user row; not erasable by the app) |
 
-Up to 1.15 the slots had 95 KB, the names sat between them at `0x19C00` and
-the list had 42 KB at `0x33800`. 1.16 moves the names at its first start and
-discovers again (the list has a new format); see
-[Firmware update](firmware-update.md#to-the-103-kb-slots-116).
+Earlier layouts, told apart by the bootloader's mark (`flash_map.h`):
+
+| Versions | BOOT0 | BOOT1 | Names | Discovery list |
+|----------|-------|-------|-------|----------------|
+| up to 1.15 | 95 KB | `0x1BC00`, 95 KB | `0x19C00` | 42 KB at `0x33800` |
+| 1.16, 1.17 | 103 KB | `0x1BC00`, 103 KB | `0x35800` | 26 KB at `0x37800` (1.17: in the browser) |
+| 1.18 | 116 KB | `0x1F000`, 116 KB | `0x3C000` | in the browser |
+
+The firmware takes the slots from the bootloader there, so it runs and updates
+under each of them; see [Firmware update](firmware-update.md#to-the-116-kb-slots-118).

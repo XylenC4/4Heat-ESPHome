@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""app/www/*.html -> app/pages.h: the big constant pages, gzip-compressed with
-the module's page head (HEAD_S from app/portal.c) in front. The firmware sends
-them as they are, with Content-Encoding: gzip (every browser takes it), which
-saves about 15 KB of the 95 KB a firmware slot holds. Lines that are only a
+"""app/www/*.html -> app/pages.h: every page of the module, gzip-compressed with
+the page head (HEAD_S from app/portal.c) in front. The firmware sends them as
+they are, with Content-Encoding: gzip (every browser takes it); live values come
+from text lists the page's script loads (/status.txt, /page.txt, ...). Lines that are only a
 comment (/* ... */) are left out. Run by build.sh."""
 import gzip, os, re
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-PAGES = (('PAGE_DATAPOINTS', 'datapoints.html'), ('PAGE_PROBE', 'probe.html'), ('PAGE_SNIFF', 'sniff.html'))
+PAGES = tuple(('PAGE_' + f[:-5].upper(), f) for f in ('status.html', 'login.html', 'update.html', 'encryption.html', 'wifi.html',
+              'setup.html', 'saved.html', 'rescan.html', 'datapoints.html', 'probe.html', 'sniff.html'))
 
 
 def c_unescape(t):

@@ -14,7 +14,6 @@
 #include "wifilog.h"
 #include "wdt.h"
 
-#define SLOT_SHIFT (STAGE_BASE - APP_BASE)
 
 static uint32_t g_off;                    /* bytes flushed to flash */
 static uint32_t g_total;
@@ -28,9 +27,14 @@ extern void (* const g_vectors[])(void);
 
 static uint8_t *g_row = (uint8_t *)g_row32;
 
-static int two_slots(void) { return g_boot_mark == BOOT_MARK || g_boot_mark == BOOT_MARK3; }
-static uint32_t slot_max(void) { return g_boot_mark == BOOT_MARK3 ? APP_MAX : APP_MAX_OLD; }   /* what the bootloader checks */
-static int own_slot(void)  { return (uint32_t)g_vectors >= STAGE_BASE; }
+static int two_slots(void) { return g_boot_mark == BOOT_MARK || g_boot_mark == BOOT_MARK3 || g_boot_mark == BOOT_MARK4; }
+/* the slots of the bootloader there (flash_map.h): what it checks and starts */
+static uint32_t slot_max(void) { return g_boot_mark == BOOT_MARK4 ? APP_MAX : g_boot_mark == BOOT_MARK3 ? APP_MAX3 : APP_MAX_OLD; }
+static uint32_t stage(void)    { return g_boot_mark == BOOT_MARK4 ? STAGE_BASE : STAGE_PREV; }
+uint32_t ota_slot_addr(int i)  { return i ? stage() : APP_BASE; }
+uint32_t ota_slot_max(void)    { return slot_max(); }
+#define SLOT_SHIFT (stage() - APP_BASE)
+static int own_slot(void)  { return (uint32_t)g_vectors >= stage(); }
 
 static void flush_row(void)
 {
@@ -118,7 +122,7 @@ static int walk(uint32_t img, uint32_t tab, int write, uint32_t shift)
 static int check(int foot)
 {
 	const uint32_t *vt = (const uint32_t *)g_base, *f = (const uint32_t *)(g_base + g_total - FOOT_LEN);
-	int b = g_base == STAGE_BASE;
+	int b = g_base == stage();
 	if (!ota_image_ok(vt[0], vt[1], g_total)) return 0;
 	if (!foot) return 1;
 	if ((g_total & 3u) || f[0] != FOOT_MAGIC || (f[1] & 3u) || f[1] > g_total || f[2] > g_total ||
@@ -194,23 +198,3 @@ const char *ota_slots(void)
 	return s;
 }
 
-const char *ota_http_page(void)
-{
-	return
-	"<h2>Firmware update</h2>"
-	"<p style='font-size:13px;color:#666'>Upload an app image (.bin). The module "
-	"checks it and starts it. The previous version is kept: press reset 5 times, each within "
-	"10 s, to go back.</p>"
-	"<input type=password id=p placeholder='Current password (only to change it)'>"
-	"<input type=file id=f accept='.bin'>"
-	"<button onclick='u()'>Upload &amp; apply</button><p id=s></p>"
-	"<input type=password id=w placeholder='New password (8-32 characters, no spaces)'>"
-	"<input type=password id=w2 placeholder='Repeat the new password'>"
-	"<button onclick='c()'>Set password</button>"
-	"<p><a href='/'>&larr; Back</a></p>"
-	"<script>var $=i=>document.getElementById(i),m=t=>$('s').innerText=t;"
-	"function r(u,h,b){"
-	"fetch(u,{method:'POST',headers:h,body:b}).then(x=>x.text()).then(m).catch(e=>m('Failed: '+e.message))}"
-	"function u(){var f=$('f').files[0];if(f){m('Uploading '+f.size+' bytes...');r('/ota',{},f)}}"
-	"function c(){if($('w').value!=$('w2').value)return m('The two new passwords differ');var h={'X-OTA-New':$('w').value,'X-OTA-Password':$('p').value};fetch('/ota-password',{method:'POST',headers:h}).then(x=>x.text()).then(t=>{m(t);if(/saved/.test(t))setTimeout(()=>location='/login',1500)}).catch(e=>m('Failed: '+e.message))}</script>";
-}

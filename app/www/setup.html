@@ -1,0 +1,15 @@
+<h2>4Heat Wi-Fi Setup</h2><form method=POST action=/save><label>Network</label>
+<select id=sel><option value=''>-- loading networks --</option></select>
+<input id=ssid name=ssid placeholder='SSID' maxlength=32>
+<input name=psk type=password placeholder='Password (blank = open)' maxlength=63>
+<input id=ap name=ap placeholder='Fixed access point MAC (blank = automatic)' maxlength=17>
+<button type=submit>Save &amp; Connect</button></form>
+<p><a href='/rescan'>&#8635; Rescan networks</a> &middot; <a href='/update'>Firmware update</a></p>
+<script>var $=x=>document.getElementById(x),S=$('sel');
+S.onchange=()=>{var v=S.value,f=v[0]=='1';if(v){$('ssid').value=v.slice(f?18:1);$('ap').value=f?v.slice(1,18):''}};
+/* every network once (its strongest access point, "0" + name), then the single access points of networks with more than one ("1" + MAC + name) */
+fetch('/networks.txt').then(r=>r.text()).then(x=>{var l=x.trim().split('\n').filter(y=>y&&y[0]!='#').map(y=>y.split(';')),g={},o=(v,t)=>S.add(new Option(t,v));
+l.forEach(r=>{var s=r.slice(4).join(';');(g[s]=g[s]||[]).push(r)});S.options[0].text=l.length?'-- choose a network --':'-- no networks found --';
+var lk=r=>r[3]=='1'?'':' \u{1F512}',k=Object.keys(g).map(s=>g[s].sort((a,b)=>b[2]-a[2]));
+k.sort((a,b)=>b[0][2]-a[0][2]).forEach(q=>{var r=q[0],s=r.slice(4).join(';');o('0'+s,s+(q.length>1?' - Automatic, '+q.length+' access points':'')+' ('+r[2]+' dBm)'+lk(r))});
+k.forEach(q=>{if(q.length>1)q.forEach(r=>{var s=r.slice(4).join(';');o('1'+r[0]+s,s+' - '+r[0]+' ('+r[2]+' dBm)'+lk(r))})})}).catch(e=>S.options[0].text='-- failed: '+e.message+' --')</script>

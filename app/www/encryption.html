@@ -1,0 +1,4 @@
+<h2>Home Assistant encryption</h2><p><small>Like ESPHome's <i>api: encryption: key</i>. Home Assistant asks for the key when it reconnects; each connection then starts with about 4 s of key exchange.</small></p><p id=k>Loading&hellip;</p>
+<button onclick="k('new')">New key</button><button onclick="k('off')">Turn off</button><p><a href='/update'>&larr; Back</a></p>
+<script>function k(v){fetch('/api-key',{method:'POST',headers:{'X-Key':v}}).then(x=>x.text()).then(t=>{alert(t);location.reload()})}
+fetch('/apikey.txt').then(r=>{if(r.status==401)location='/login';return r.text()}).then(t=>{var e=document.getElementById('k');t=t.trim();if(t=='off')e.textContent='Off (plaintext).';else{e.textContent='On. Key: ';e.append(Object.assign(document.createElement('code'),{textContent:t}))}})</script>

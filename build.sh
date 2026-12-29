@@ -68,7 +68,7 @@ link() {   # address, name
   arm-none-eabi-objcopy -O binary "$OUT/$2.elf" "$OUT/$2.bin"
 }
 link 0x00002000 fw
-link 0x0001BC00 fw_b
+link 0x0001F000 fw_b
 mv "$OUT/fw.bin" "$OUT/fw_a.bin"
 
 arm-none-eabi-size "$OUT/fw.elf"

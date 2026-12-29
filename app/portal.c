@@ -15,7 +15,7 @@
 #include "otapw.h"
 #include "auth.h"
 #include "apikey.h"
-#include "pages.h"          /* PAGE_DATAPOINTS, PAGE_PROBE, PAGE_SNIFF: gzip, made by tools/mkpages.py from app/www */
+#include "pages.h"          /* every page, gzip: made by tools/mkpages.py from app/www */
 #include "probe.h"
 #include "textlog.h"
 #include "scanlog.h"
@@ -34,7 +34,6 @@ extern void ota_begin(uint32_t total);
 extern void ota_feed(const uint8_t *data, uint32_t n);
 extern int  ota_finalize(void);
 extern const char *ota_slots(void);
-extern const char *ota_http_page(void);
 
 #define NCLI 3
 enum { LIST_DP, LIST_SCAN, LIST_WLOG, LIST_PROBE, LIST_SNIFF };
@@ -75,7 +74,6 @@ typedef struct {
 /* bytes kept free at the end of the setup page so the form tail
    (</select> + SSID/password inputs + button + links) is ALWAYS emitted,
    even after the last network option overshoots the loop guard. */
-#define PAGE_TAIL_RESERVE 540
 
 static cli_t  gCli[NCLI];
 static SOCKET gDns  = -1;
@@ -266,7 +264,6 @@ static int form_field(const char *body, int blen, const char *key, char *out, in
 /* ---------- HTTP responses ---------- */
 #define HDR_HTML_S \
 	"HTTP/1.0 200 OK\r\nContent-Type:text/html;charset=utf-8\r\nConnection:close\r\n\r\n"
-static const char HDR_HTML[] = HDR_HTML_S;
 
 /* shared <head> + CSS (compact) */
 #define HEAD_S \
@@ -277,7 +274,6 @@ static const char HDR_HTML[] = HDR_HTML_S;
 	"select,input,button{width:100%;padding:9px;margin:5px 0;box-sizing:border-box;font-size:16px;border:1px solid #ccc;border-radius:7px}" \
 	"button{background:#c0392b;color:#fff;border:0;font-weight:600}a{color:#c0392b}" \
 	"</style>"
-static const char HEAD[] = HEAD_S;
 
 /* append helpers (bounded) */
 static int sapp(char *b, int n, int max, const char *s){
@@ -311,102 +307,11 @@ static int macapp(char *b, int n, int max, const uint8_t *m)
 	return sapp(b,n,max,t);
 }
 
-/* network names come from strangers' access points: escape them */
-static int happ(char *b, int n, int max, const char *s)
-{
-	char t[8];
-	for (; *s; s++) {
-		t[0]=*s; t[1]=0;
-		n=sapp(b,n,max, *s=='<' ? "&lt;" : *s=='>' ? "&gt;" : *s=='&' ? "&amp;" : *s=='"' ? "&quot;" : t);
-	}
-	return n;
-}
 
-/* Dropdown entry for g_nets[i]. aps > 0: the whole network ("0" + name),
-   aps = 0: only this access point ("1" + MAC + name). */
-static int net_option(char *b, int n, int max, int i, int aps)
-{
-	char o[520];
-	int k=0, m=sizeof(o);
-	k=sapp(o,k,m,"<option value=\"");
-	if (!aps) { k=sapp(o,k,m,"1"); k=macapp(o,k,m,g_nets[i].mac); } else k=sapp(o,k,m,"0");
-	k=happ(o,k,m,g_nets[i].ssid);
-	k=sapp(o,k,m,"\">");
-	k=happ(o,k,m,g_nets[i].ssid);
-	if (aps > 1) { k=sapp(o,k,m," - Automatic, "); k=iapp(o,k,m,aps); k=sapp(o,k,m," access points"); }
-	if (!aps) { k=sapp(o,k,m," - "); k=macapp(o,k,m,g_nets[i].mac); }
-	k=sapp(o,k,m," ("); k=iapp(o,k,m,g_nets[i].rssi); k=sapp(o,k,m," dBm)");
-	if (g_nets[i].auth != 1) k=sapp(o,k,m," \xF0\x9F\x94\x92");  /* lock emoji */
-	k=sapp(o,k,m,"</option>");
-	o[k]=0;
-	return n + k < max - PAGE_TAIL_RESERVE ? sapp(b,n,max,o) : n;   /* keep room for the form tail */
-}
 
-/* access points with the name of g_nets[i]; 0 if i is not the strongest of them */
-static int net_group(int i)
-{
-	int j, c=0;
-	for (j=0;j<g_net_count;j++) {
-		if (strcmp(g_nets[j].ssid, g_nets[i].ssid)) continue;
-		if (g_nets[j].rssi > g_nets[i].rssi || (g_nets[j].rssi == g_nets[i].rssi && j < i)) return 0;
-		c++;
-	}
-	return c;
-}
 
-static int page_setup(char *b, int max)
-{
-	int n=0, i;
-	n=sapp(b,n,max,HDR_HTML);
-	n=sapp(b,n,max,HEAD);
-	n=sapp(b,n,max,"<h2>4Heat Wi-Fi Setup</h2><form method=POST action=/save>"
-	               "<label>Network</label>"
-	               "<select id=sel onchange=\"var v=sel.value,f=v[0]=='1';if(v){ssid.value=v.slice(f?18:1);ap.value=f?v.slice(1,18):''}\">"
-	               "<option value=''>");
-	n=sapp(b,n,max, g_net_count ? "-- choose a network --" : "-- no networks found --");
-	n=sapp(b,n,max,"</option>");
-	/* every network once (all its access points), then the single access points */
-	for (i=0; i<g_net_count; i++) { int c = net_group(i); if (c) n=net_option(b,n,max,i,c); }
-	for (i=0; i<g_net_count; i++) {
-		int j, c=0;
-		for (j=0;j<g_net_count;j++) c += !strcmp(g_nets[j].ssid, g_nets[i].ssid);
-		if (c > 1) n=net_option(b,n,max,i,0);
-	}
-	n=sapp(b,n,max,"</select>"
-	               "<input id=ssid name=ssid placeholder='SSID' maxlength=32>"
-	               "<input name=psk type=password placeholder='Password (blank = open)' maxlength=63>"
-	               "<input id=ap name=ap placeholder='Fixed access point MAC (blank = automatic)' maxlength=17>"
-	               "<button type=submit>Save &amp; Connect</button></form>"
-	               "<p><a href='/rescan'>&#8635; Rescan networks</a> &middot; "
-	               "<a href='/update'>Firmware update</a></p>");
-	return n;
-}
 
-static int page_rescan(char *b, int max)
-{
-	int n=0;
-	n=sapp(b,n,max,HDR_HTML);
-	n=sapp(b,n,max,"<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'>"
-	               "<meta http-equiv=refresh content='9;url=/'><title>4Heat</title>"
-	               "<style>body{font-family:system-ui,sans-serif;max-width:430px;margin:22px auto;"
-	               "padding:0 16px;color:#222}h2{color:#c0392b}</style>");
-	n=sapp(b,n,max,"<h2>Rescanning&hellip;</h2>"
-	               "<p>Refreshing the network list. The setup Wi-Fi drops for a moment &mdash; "
-	               "if your device doesn't rejoin <b>4Heat-Setup</b> automatically, reconnect to it. "
-	               "This page reloads in a few seconds.</p>");
-	return n;
-}
 
-static int page_saved(char *b, int max)
-{
-	int n=0;
-	n=sapp(b,n,max,HDR_HTML);
-	n=sapp(b,n,max,HEAD);
-	n=sapp(b,n,max,"<h2>Saved</h2><p>Connecting to your network and rebooting&hellip;</p>"
-	               "<p style='font-size:13px;color:#666'>If the password was wrong, "
-	               "double-press reset to return to this setup page.</p>");
-	return n;
-}
 
 /* identification text without leading zeros; only harmless characters */
 static int info_app(char *b, int n, int max, int i)
@@ -419,69 +324,34 @@ static int info_app(char *b, int n, int max, int i)
 	b[n] = 0;
 	return n;
 }
+
+
 static const char *const k_infos[BOARD_INFOS] = { "product", "version", "revision", "firmware", "date" };
 
-static int page_status(char *b, int max)
+/* /status.txt for the status page (www/status.html): key=value per line */
+static int kv(char *b, int n, int max, const char *k, int v) { n=sapp(b,n,max,k); b[n++]='='; n=iapp(b,n,max,v); b[n++]='\n'; return n; }
+static int page_status_txt(char *b, int max)
 {
 	int n=0, i;
-	n=sapp(b,n,max,HDR_HTML);
-	n=sapp(b,n,max,HEAD);
-	n=sapp(b,n,max,"<h2>4Heat module</h2>");
-	if (!otapw_is_set()) n=sapp(b,n,max,"<p style='border:2px solid #c0392b;border-radius:7px;padding:9px'><b>Default password in use.</b> "
-	                                    "Anyone in your network can change settings and firmware. <a href='/update'>Set your own</a></p>");
-	if (!apikey_get()) n=sapp(b,n,max,"<p style='border:2px solid #c0392b;border-radius:7px;padding:9px'><b>ESPHome encryption is off.</b> "
-	                              "Anyone in your network can read and control the heating through the ESPHome API. <a href='/encryption'>Turn it on</a></p>");
-	if (web_off() && web_paired()) n=sapp(b,n,max,"<p style='border:2px solid #c0392b;border-radius:7px;padding:9px'><b>The web interface is turned off in Home Assistant.</b> "
-	                              "These pages close 5 minutes after the last reset.<form method='POST' action='/web-on'><button>Keep them on</button></form></p>");
-	n=sapp(b,n,max,"<p>Connected. IP: ");
-	for (i=0;i<4;i++){ n=iapp(b,n,max,gIp[i]); if(i<3) n=sapp(b,n,max,"."); }
-	n=sapp(b,n,max,"</p><p>Stove: ");
-	if (g_link_state == LINK_SCAN || stove_link_scan_paused()) {
-		n=sapp(b,n,max,"discovering datapoints, ");
-		n=iapp(b,n,max,(int)((uint32_t)g_disc_done * 100u / (g_disc_total ? g_disc_total : 1)));
-		n=sapp(b,n,max,"% (found ");
-		n=iapp(b,n,max,(int)g_disc_hits);
-		n=sapp(b,n,max,")");
-		if (stove_link_scan_paused() || !scanlog_room())
-			n=sapp(b,n,max,". Waiting for the browser: open <a href='/datapoints'>All datapoints</a>, it keeps the list");
-		if (g_link_present) { n=sapp(b,n,max,"; "); n=iapp(b,n,max,(int)g_dp_count); n=sapp(b,n,max," datapoints for ESPHome"); }
-	} else if (g_link_present) {
-		n=sapp(b,n,max,"connected, ");
-		n=iapp(b,n,max,(int)g_dp_count);
-		n=sapp(b,n,max," datapoints");
-	} else {
-		n=sapp(b,n,max,"not answering (");
-		n=iapp(b,n,max,(int)g_dp_count);
-		n=sapp(b,n,max," datapoints remembered)");
-	}
+	n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nCache-Control:no-store\r\nConnection:close\r\n\r\n");
+	n=kv(b,n,max,"pw",otapw_is_set()); n=kv(b,n,max,"enc",apikey_get() != 0); n=kv(b,n,max,"weboff",web_off() && web_paired());
+	n=sapp(b,n,max,"ip="); for (i=0;i<4;i++){ n=iapp(b,n,max,gIp[i]); if(i<3) b[n++]='.'; } b[n++]='\n';
+	n=kv(b,n,max,"scan",g_link_state == LINK_SCAN || stove_link_scan_paused());
+	n=kv(b,n,max,"pct",(int)((uint32_t)g_disc_done * 100u / (g_disc_total ? g_disc_total : 1)));
+	n=kv(b,n,max,"hits",(int)g_disc_hits); n=kv(b,n,max,"wait",stove_link_scan_paused() || !scanlog_room());
+	n=kv(b,n,max,"present",g_link_present); n=kv(b,n,max,"dps",(int)g_dp_count);
 	if (*stove_link_info(0)) {
-		n=sapp(b,n,max,"</p><p>Controller: ");
-		if (stove_link_board() == BOARD_CLIMA600) n=sapp(b,n,max,"Clima600, ");
+		n=kv(b,n,max,"clima",stove_link_board() == BOARD_CLIMA600);
 		for (i=0;i<BOARD_INFOS;i++) {
-			if (i) n=sapp(b,n,max,", ");
-			n=sapp(b,n,max,k_infos[i]); n=sapp(b,n,max," ");
-			if (!*stove_link_info(i)) n=sapp(b,n,max,"not reported");
-			else {
-				n=info_app(b,n,max,i);
-				if (stove_link_info_unconfirmed(i)) n=sapp(b,n,max," (unconfirmed)");
-			}
+			n=sapp(b,n,max,"info"); b[n++]=(char)('0'+i); b[n++]='=';
+			if (*stove_link_info(i)) n=info_app(b,n,max,i);
+			b[n++]='\n'; n=sapp(b,n,max,"u"); b[n++]=(char)('0'+i); b[n++]='='; b[n++]=(char)('0'+(stove_link_info_unconfirmed(i)!=0)); b[n++]='\n';
 		}
 	}
-	n=sapp(b,n,max,"</p><p>Home Assistant (ESPHome API): ");
-	if (esphome_clients() > 0) { n=sapp(b,n,max,"connected ("); n=iapp(b,n,max,esphome_clients()); n=sapp(b,n,max,")"); }
-	else if (!esphome_ready()) n=sapp(b,n,max,"waiting until the stove datapoints are discovered");
-	else n=sapp(b,n,max,"ready, not connected");
-	n=sapp(b,n,max,"</p><p>ESPHome encryption: ");
-	n=sapp(b,n,max,apikey_get() ? "on" : "<b style='color:#c0392b'>off</b>");
-	n=sapp(b,n,max," &middot; <a href='/encryption'>Key</a> &middot; The switch <i>Web interface</i> in Home Assistant can turn these pages off.");
-	n=sapp(b,n,max,"</p><form method='POST' action='/stove-rescan'><button>Rediscover stove datapoints</button></form>"
-	               "<p>Home Assistant: add the ESPHome integration by this IP.</p>"
-	               "<p><a href='/datapoints'>All datapoints</a> &middot; <a href='/wifi'>Wi-Fi</a> &middot; <a href='/update'>Firmware update</a> &middot; <a href='/logout'>Log out</a></p>"
-	               
+	n=kv(b,n,max,"ha",esphome_clients()); n=kv(b,n,max,"haready",esphome_ready());
 #ifndef NO_RESEARCH
-	               "<p><small>Research: <a href='/probe'>Probe scan</a> &middot; <a href='/sniff'>Listen mode</a></small></p>"
+	n=kv(b,n,max,"research",1);
 #endif
-	               );
 	return n;
 }
 
@@ -786,44 +656,7 @@ static int dp_edit(cli_t *c, int he, int name)
 	return resp_put(c->buf, sizeof(c->buf), r);
 }
 
-/* /encryption: the ESPHome API key (apikey.h); behind the login like every page */
-static int page_encryption(char *b, int max)
-{
-	char k[45];
-	int n=0;
-	n=sapp(b,n,max,HDR_HTML);
-	n=sapp(b,n,max,HEAD);
-	n=sapp(b,n,max,"<h2>Home Assistant encryption</h2><p><small>Like ESPHome's <i>api: encryption: key</i>. "
-	               "Home Assistant asks for the key when it reconnects; each connection then starts with about 4 s of key exchange.</small></p><p>");
-	if (apikey_b64(k)) { n=sapp(b,n,max,"On. Key: <code>"); n=sapp(b,n,max,k); n=sapp(b,n,max,"</code>"); }
-	else n=sapp(b,n,max,"Off (plaintext).");
-	n=sapp(b,n,max,"</p><button onclick=\"k('new')\">New key</button><button onclick=\"k('off')\">Turn off</button>"
-	               "<p><a href='/update'>&larr; Back</a></p>"
-	               "<script>function k(v){fetch('/api-key',{method:'POST',headers:{'X-Key':v}}).then(x=>x.text()).then(t=>{alert(t);location.reload()})}</script>");
-	return n;
-}
 
-static int page_update(char *b, int max, int authed)
-{
-	int n=0;
-	n=sapp(b,n,max,HDR_HTML);
-	n=sapp(b,n,max,HEAD);
-	if (!otapw_is_set()) {	/* first start: only the new password, twice */
-		n=sapp(b,n,max,"<h2>4Heat</h2><p><b>Set a password for this module.</b> It protects every page, settings and uploads "
-		               "(8-32 characters, no spaces).</p>"
-		               "<input type=password id=w autofocus placeholder='New password'><input type=password id=w2 placeholder='Repeat the new password'>"
-		               "<button id=b>Set password</button><p id=s></p>"
-		               "<script>var $=i=>document.getElementById(i),m=t=>$('s').textContent=t;function c(){if($('w').value!=$('w2').value)return m('The two passwords differ');"
-		               "fetch('/ota-password',{method:'POST',headers:{'X-OTA-New':$('w').value}}).then(x=>x.text().then(t=>{m(t);if(x.ok)location='/'})).catch(e=>m('Failed: '+e.message))}"
-		               "$('b').onclick=c;$('w2').onkeydown=e=>{if(e.key=='Enter')c()}</script>");
-		return n;
-	}
-	if (gAp) n=sapp(b,n,max,"<p>Forgot the password? Just set a new one here.</p>");
-	n=sapp(b,n,max,ota_http_page());
-	if (authed) n=sapp(b,n,max,"<p><a href='/encryption'>Home Assistant encryption</a></p>");
-
-	return n;
-}
 
 /* Changing the password needs the current one, except in setup mode, which
    needs access to the module (double-press reset): that is the way back in, and
@@ -882,45 +715,7 @@ static int page_networks(char *b, int max)
 	return n;
 }
 
-static int page_netlist(char *b, int max)
-{
-	int n=0;
-	n=sapp(b,n,max,HDR_HTML);
-	n=sapp(b,n,max,HEAD);
-	/* one selectable row per access point of our network plus "Automatic" for all */
-	n=sapp(b,n,max,"<style>table{width:100%;font-size:14px}td{padding:3px;border-bottom:1px solid #ddd}td input{width:auto}</style>"
-	               "<h2>Wi-Fi</h2><p id=i></p><table id=t></table>"
-	               "<input type=password id=p placeholder='Upload password'><button onclick=v()>Save &amp; restart</button><p id=s></p>"
-	               "<div id=l></div><p><a href='/'>&larr; Back</a></p><script src=/wifilog.js defer></script><script>var $=x=>document.getElementById(x),C;"
-	               "function w(k,a){var o=$('t').insertRow(),c=o.insertCell();if(k){var r=document.createElement('input');r.type='radio';r.name='a';r.value=k;r.checked=k==C[3];c.append(r)}"
-	               "a.forEach(x=>o.insertCell().textContent=x)}"
-	               "function v(){var a=document.querySelector('[name=a]:checked');if(a)fetch('/wifi-ap',{method:'POST',headers:{'X-OTA-Password':$('p').value,'X-AP':a.value}}).then(r=>r.text()).then(x=>$('s').textContent=x)}"
-	               "fetch('/networks.txt').then(r=>r.text()).then(x=>{var l=x.trim().split('\\n').map(y=>y.split(';')),g={};C=l.shift();"
-	               "$('i').textContent='Connected to '+C[0].slice(1)+', '+C[1]+' dBm, DNS '+(C[2]=='1'?'ok':'no answer');"
-	               "l.sort((a,b)=>b[2]-a[2]).forEach(r=>{var s=r.slice(4).join(';');(g[s]=g[s]||[]).push(r)});"
-	               "var m=C.slice(4).join(';');g[m]=g[m]||[];"
-	               "Object.keys(g).sort((a,b)=>(b==m)-(a==m)).forEach(s=>{var q=g[s],u=s==m;"
-	               "if(u||q[1])w(u&&'auto',[s+' - Automatic',q.length+' APs',q[0]?q[0][2]+' dBm':'']);"
-	               "q.forEach(r=>w(u&&r[0],[s,r[0]+' ch '+r[1],r[2]+' dBm']))})})</script>");
-	return n;
-}
 
-/* fills <div id=l> of /wifi with the log */
-static int page_wifilog_js(char *b, int max)
-{
-	int n=0;
-	n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/javascript;charset=utf-8\r\nConnection:close\r\n\r\n");
-	n=sapp(b,n,max,"(()=>{var L=document.getElementById('l'),N=0,D=a=>new Date(Date.now()-a*1e3).toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'});"
-	               "function T(h,R,z){var e=document.createElement('h3'),t=document.createElement('table'),m;e.textContent=h;L.append(e,t);"
-	               "R.slice(0,z).forEach(r=>{var o=t.insertRow();r.forEach(x=>o.insertCell().textContent=x)});"
-	               "if(R.length>z){m=document.createElement('p');m.innerHTML='<a href=/wifilog.txt>All '+(R.length)+' entries</a>';L.append(m)}}"
-	               "function go(){fetch('/wifilog.txt').then(r=>r.text()).then(x=>{var l=x.trim().split('\\n').map(y=>y.split(';'));L.textContent='';"
-	               "T('Wi-Fi log',l.filter(r=>r[0]=='E').map(r=>[D(r[1]),r.slice(2).join(';')]),20);"
-	               "T('Connection, every 2 min',[['From','Signal (dBm)','Router pings','Web requests']].concat(l.filter(r=>r[0]=='S').map(r=>"
-	               "[D(r[1]),r[3]=='0'?'-':r[2]==r[3]?r[2]:r[2]+' to '+r[3],r[4]+' ok'+(r[5]>0?', '+r[5]+' lost':''),r[7]==r[8]?r[7]:r[7]+', '+r[8]+' answered'])),31)"
-	               "}).catch(e=>{if(N++<2)setTimeout(go,2e3);else L.textContent='Log failed: '+e.message})}go()})()");
-	return n;
-}
 
 static int set_ap(cli_t *c, int he)
 {
@@ -942,20 +737,6 @@ static int set_ap(cli_t *c, int he)
 }
 
 
-/* ---------- login (see auth.h) ---------- */
-static int page_login(char *b, int max)
-{
-	int n = 0;
-	n=sapp(b,n,max,HDR_HTML);
-	n=sapp(b,n,max,HEAD);
-	n=sapp(b,n,max,"<h2>4Heat</h2><p>Log in to use the module.</p>"
-	               "<input type=password id=p autofocus placeholder=Password><button id=b>Log in</button><p id=m></p>");
-	if (gAp) n=sapp(b,n,max,"<p><a href='/update'>Forgot the password? Set a new one</a></p>");
-	n=sapp(b,n,max,"<script>var $=x=>document.getElementById(x);function go(){fetch('/login',{method:'POST',headers:{'X-OTA-Password':$('p').value}})"
-	               ".then(r=>r.text().then(t=>{if(r.ok)location='/';else $('m').textContent=t})).catch(e=>$('m').textContent='Failed: '+e.message)}"
-	               "$('b').onclick=go;$('p').onkeydown=e=>{if(e.key=='Enter')go()}</script>");
-	return n;
-}
 
 static int do_login(cli_t *c, int he)
 {
@@ -983,7 +764,7 @@ static int gate(cli_t *c, int he)
 	const char *b = c->buf, *v;
 	char *o = c->buf;
 	int n = 0, max = (int)sizeof(c->buf), page, w, k;
-	int pwpage = !strncmp(b, "GET /update", 11), pwset = !strncmp(b, "POST /ota-password ", 19);
+	int pwpage = !strncmp(b, "GET /update", 11) || !strncmp(b, "GET /page.txt", 13), pwset = !strncmp(b, "POST /ota-password ", 19);
 	if (web_blocked()) return resp_put(o, max, WEB_OFF);
 	/* these check the password themselves (once: a wrong one counts once) */
 	k = auth_of(c, he, !(pwset || !strncmp(b, "POST /login ", 11)));
@@ -998,7 +779,7 @@ static int gate(cli_t *c, int he)
 			return sapp(o,0,max,"HTTP/1.0 302 Found\r\nLocation: /update\r\nConnection:close\r\n\r\n");
 		return resp_put(o, max, RESP("403 Forbidden", "Set a password first (/update)"));
 	}
-	if (!strncmp(b, "GET /login", 10) || !strncmp(b, "POST /login ", 11) || !strncmp(b, "GET /logout", 11)) return 0;
+	if (!strncmp(b, "GET /login", 10) || !strncmp(b, "POST /login ", 11) || !strncmp(b, "GET /logout", 11) || !strncmp(b, "GET /page.txt", 13)) return 0;
 	if (gAp && (pwpage || pwset)) return 0;                    /* the way back in */
 	if (k == AUTH_OK) return 0;
 	if (k == AUTH_CHANGE && (pwpage || pwset)) return 0;
@@ -1029,7 +810,12 @@ static void handle_request(cli_t *c)
 		               : resp_put(c->buf, sizeof(c->buf), RESP("500 Internal Server Error", "Could not save"));
 		esphome_web_changed();
 	} else if (!strncmp(c->buf, "GET /login", 10)) {
-		n = page_login(c->buf, sizeof(c->buf));
+		tx_start_p(c, PAGE_LOGIN, sizeof(PAGE_LOGIN) - 1);
+		return;
+	} else if (!strncmp(c->buf, "GET /page.txt", 13)) {     /* what /login and /update show; open like them */
+		n=sapp(c->buf,0,sizeof(c->buf),"HTTP/1.0 200 OK\r\nContent-Type:text/plain\r\nCache-Control:no-store\r\nConnection:close\r\n\r\npw=");
+		c->buf[n++]=(char)('0'+otapw_is_set()); n=sapp(c->buf,n,sizeof(c->buf)," ap="); c->buf[n++]=(char)('0'+(gAp!=0));
+		n=sapp(c->buf,n,sizeof(c->buf)," auth="); c->buf[n++]=(char)('0'+(c->auth == AUTH_OK));
 	} else if (!strncmp(c->buf, "POST /login ", 11)) {
 		n = do_login(c, he);
 	} else if (!strncmp(c->buf, "GET /logout", 11)) {
@@ -1047,11 +833,10 @@ static void handle_request(cli_t *c)
 		if (ssid[0] && (!apn || mac_parse(ap, apn, mac))) {
 			join_pin_set(apn ? mac : 0);
 			app_save_creds(ssid, psk, psk[0] ? 2 : 1);
-			n = page_saved(c->buf, sizeof(c->buf));
 			c->reboot_after = WLR_SETTINGS;
-		} else {
-			n = page_setup(c->buf, sizeof(c->buf));
-		}
+			tx_start_p(c, PAGE_SAVED, sizeof(PAGE_SAVED) - 1);
+		} else tx_start_p(c, PAGE_SETUP, sizeof(PAGE_SETUP) - 1);
+		return;
 	} else if (!strncmp(c->buf, "POST /ota-password ", 19)) {
 		n = set_password(c, he);
 #ifdef STOVE_SIM
@@ -1064,7 +849,14 @@ static void handle_request(cli_t *c)
 		n = iapp(c->buf, n, sizeof(c->buf), r);
 #endif
 	} else if (!strncmp(c->buf, "GET /encryption", 15)) {
-		n = page_encryption(c->buf, sizeof(c->buf));
+		tx_start_p(c, PAGE_ENCRYPTION, sizeof(PAGE_ENCRYPTION) - 1);
+		return;
+	} else if (!strncmp(c->buf, "GET /apikey.txt", 15)) {
+		char k[45];
+		n=sapp(c->buf,0,sizeof(c->buf),"HTTP/1.0 200 OK\r\nContent-Type:text/plain\r\nCache-Control:no-store\r\nConnection:close\r\n\r\n");
+		n=sapp(c->buf,n,sizeof(c->buf),apikey_b64(k) ? k : "off");
+	} else if (!strncmp(c->buf, "GET /status.txt", 15)) {
+		n = page_status_txt(c->buf, sizeof(c->buf));
 	} else if (!strncmp(c->buf, "POST /api-key ", 14)) {   /* X-Key: new / off / base64 of 32 bytes */
 		const char *v; uint8_t key[32]; int vn = hdr_str(c->buf, he, "X-Key", &v), ok;
 		if (vn == 3 && !strncmp(v, "off", 3)) ok = apikey_set(0);
@@ -1075,7 +867,7 @@ static void handle_request(cli_t *c)
 		                                        : RESP("400 Bad Request", "Not saved: new, off, or a key of 44 base64 characters"));
 	} else if (!gAp && !strncmp(c->buf, "POST /stove-rescan", 18)) {
 		stove_link_rescan();
-		n = page_status(c->buf, sizeof(c->buf));
+		n = sapp(c->buf,0,sizeof(c->buf),"HTTP/1.0 303 See Other\r\nLocation: /\r\nConnection:close\r\n\r\n");
 	} else if (!strncmp(c->buf, "GET /stove.txt", 14)) {
 		n = page_stove_txt(c->buf, sizeof(c->buf));
 	} else if (!strncmp(c->buf, "GET /scan.txt?from=", 19)) {   /* also frees what is before */
@@ -1158,17 +950,20 @@ static void handle_request(cli_t *c)
 	} else if (!strncmp(c->buf, "GET /wifilog.txt", 16)) {
 		c->list = 0; c->lkind = LIST_WLOG;
 		n = list_fill(c);
-	} else if (!strncmp(c->buf, "GET /wifilog.js", 15)) {
-		n = page_wifilog_js(c->buf, sizeof(c->buf));
 	} else if (!gAp && !strncmp(c->buf, "GET /wifi", 9)) {
-		n = page_netlist(c->buf, sizeof(c->buf));
+		tx_start_p(c, PAGE_WIFI, sizeof(PAGE_WIFI) - 1);
+		return;
 	} else if (!strncmp(c->buf, "GET /update", 11)) {
-		n = page_update(c->buf, sizeof(c->buf), c->auth == AUTH_OK);
+		tx_start_p(c, PAGE_UPDATE, sizeof(PAGE_UPDATE) - 1);
+		return;
 	} else if (gAp && !strncmp(c->buf, "GET /rescan", 11)) {
-		n = page_rescan(c->buf, sizeof(c->buf));
 		c->rescan_after = 1;
+		tx_start_p(c, PAGE_RESCAN, sizeof(PAGE_RESCAN) - 1);
+		return;
 	} else {
-		n = gAp ? page_setup(c->buf, sizeof(c->buf)) : page_status(c->buf, sizeof(c->buf));
+		if (gAp) tx_start_p(c, PAGE_SETUP, sizeof(PAGE_SETUP) - 1);
+		else     tx_start_p(c, PAGE_STATUS, sizeof(PAGE_STATUS) - 1);
+		return;
 	}
 	tx_start(c, n);
 }
