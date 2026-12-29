@@ -16,11 +16,12 @@ static int slot_ok(const slot_t *s)
 }
 
 /* Name by name into the new row, the old row goes last: a power cut in
-   between loses nothing. */
-void dpname_move(void)
+   between loses nothing. Only rows that hold valid names are erased: they
+   cannot be part of a firmware. */
+static void move_from(uint32_t from)
 {
 	slot_t row[4];
-	const slot_t *o = (const slot_t *)DPNAME_OLD;
+	const slot_t *o = (const slot_t *)from;
 	int i, k, n;
 	for (i = 0; i < DPNAME_MAX; i += PER_ROW, o += PER_ROW) {
 		memcpy(row, &SLOTS[i], sizeof(row));
@@ -29,6 +30,12 @@ void dpname_move(void)
 		nvm_program((uint32_t)(uintptr_t)&SLOTS[i], (const uint8_t *)row, sizeof(row));
 		nvm_erase_row((uint32_t)(uintptr_t)o);
 	}
+}
+
+void dpname_move(void)
+{
+	move_from(DPNAME_OLD);                /* up to 1.10.4 */
+	move_from(DPNAME_PREV);               /* up to 1.15 */
 }
 
 void dpname_init(void)

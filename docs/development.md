@@ -12,6 +12,11 @@ tools/  SWD flashing helpers (ESP32 + MicroPython as a bit-banged SWD programmer
 
 Building: see [Getting started](getting-started.md#1-build).
 
+`build.sh` compiles the WINC driver, Monocypher and `noise.c` with
+link-time optimisation (about 3 KB smaller); the rest keeps its function
+names, which the emulator tests call. `EXTRA=-DNO_RESEARCH` leaves out probe
+and listen.
+
 ## Test build with a simulated board
 
 A test-only build (`EXTRA=-DSTOVE_SIM ./build.sh ...`) replaces the UART with a

@@ -7,7 +7,7 @@ next, one byte each (255 = go on 254 words, no address there; 0 = end). Footer:
 "4HAB", image length, table length, 0, SHA-256 over everything before it."""
 import hashlib, struct, sys
 
-def main(fa, fb, out, dist=0x1BC00 - 0x2000, limit=0x17C00):
+def main(fa, fb, out, dist=0x1BC00 - 0x2000, limit=0x19C00):
     a, b = open(fa, 'rb').read(), open(fb, 'rb').read()
     if len(a) != len(b) or len(a) % 4: sys.exit('mkota: builds differ in length')
     n = len(a) // 4

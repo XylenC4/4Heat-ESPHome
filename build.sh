@@ -12,7 +12,7 @@ CFLAGS="-mcpu=cortex-m0plus -mthumb -Os -g -ffreestanding -fno-common \
  -ffunction-sections -fdata-sections -Wall -Wno-unused \
  -DCONF_WINC_USE_SPI \
  -I$VEND -I$VEND/driver/source -I$VEND/socket/source -I$VEND/spi_flash/source \
- -Iapp -DNO_RESEARCH ${EXTRA:-}"   # NO_RESEARCH: probe and listen do not fit next to the encryption
+ -Iapp ${EXTRA:-}"   # EXTRA=-DNO_RESEARCH: without probe and listen (fits 95 KiB slots of an old bootloader)
 
 SRCS="
  app/startup.c
@@ -54,14 +54,17 @@ SRCS="
 OBJS=""
 for s in $SRCS; do
   o="$OUT/$(echo "$s" | tr /. _).o"
-  $CC $CFLAGS -c "$s" -o "$o"
+  case "$s" in   # link-time optimisation where nothing calls in by name (tests, linker script)
+    $VEND/*|app/monocypher.c|app/noise.c) L=-flto ;; *) L= ;;
+  esac
+  $CC $CFLAGS $L -c "$s" -o "$o"
   OBJS="$OBJS $o"
 done
 
 # The same objects linked for both slots; mkota.py packs BOOT0's image and the differences.
 link() {   # address, name
   sed "s/@ORIGIN@/$1/" app/flash.ld.in > "$OUT/$2.ld"
-  $CC $CFLAGS -nostartfiles -Wl,--gc-sections -Wl,--allow-multiple-definition \
+  $CC $CFLAGS -flto -nostartfiles -Wl,--gc-sections -Wl,--allow-multiple-definition \
     -Wl,-Map,"$OUT/$2.map" -T "$OUT/$2.ld" $OBJS -o "$OUT/$2.elf"
   arm-none-eabi-objcopy -O binary "$OUT/$2.elf" "$OUT/$2.bin"
 }

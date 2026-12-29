@@ -3,9 +3,10 @@
 #include <stdint.h>
 
 /* Every answer of the last discovery (key + raw 12-character value), kept in
-   its own flash area (8 bytes per answer, up to 5344): far more than fits in
-   RAM. Firmware uploads do not touch it, except with a bootloader from before
-   1.11.0 and an image over about 80 KB; the next discovery fills it again. */
+   its own flash area (26 KB: 2 bytes per answer, 8 more for one that is not 0;
+   about 13 KB for 5200 answers): far more than fits in RAM. Firmware uploads
+   do not touch it, except with a bootloader from before 1.11.0; the next
+   discovery fills it again. */
 typedef struct { uint32_t key; char val[12]; } scanent_t;
 
 void     scanlog_init(void);              /* boot: is there a complete list? */

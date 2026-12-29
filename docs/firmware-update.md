@@ -49,5 +49,25 @@ version is not started again only in an emulator.
 
 The version number itself is on the device page in Home Assistant.
 
+## To the 103 KB slots (1.16)
+
+1.16 gives each slot 103 KB instead of 95 KB (see the
+[flash map](hardware.md#flash-map)). The bootloader checks the slot size, so
+the bigger slots need its new version, written over SWD. In this order:
+
+1. Upload the build without probe and listen (`EXTRA=-DNO_RESEARCH
+   ./build.sh`, under 95 KB) over Wi-Fi as usual. It starts in the other
+   slot, moves the endpoint names and discovers the datapoints again (the list
+   has a new format; Home Assistant keeps its entities).
+2. Write the new bootloader (`images/boot.bin` from `./build_boot.sh`) to
+   `0x0` over SWD, e.g. with the [ESP32 bridge](esp32-swd-bridge.md):
+   `POST /flash?addr=0x0`. Read it back before resetting.
+3. Upload the full build (`./build.sh`, with probe and listen) over Wi-Fi.
+
+In any mix the update keeps working: with the old bootloader 1.16 accepts
+only files up to 95 KB, and the old bootloader starts 1.16. Do not go back
+to 1.15 or older after step 1: a discovery there writes its list over the
+new names and the end of BOOT1.
+
 Updating from 1.10.4 or older needs the new bootloader first, see
 [Getting started](getting-started.md#updating-from-1104-or-older).

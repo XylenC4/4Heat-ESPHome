@@ -29,7 +29,8 @@ extern void (* const g_vectors[])(void);
 
 static uint8_t *g_row = (uint8_t *)g_row32;
 
-static int two_slots(void) { return g_boot_mark == BOOT_MARK; }
+static int two_slots(void) { return g_boot_mark == BOOT_MARK || g_boot_mark == BOOT_MARK3; }
+static uint32_t slot_max(void) { return g_boot_mark == BOOT_MARK3 ? APP_MAX : APP_MAX_OLD; }   /* what the bootloader checks */
 static int own_slot(void)  { return (uint32_t)g_vectors >= STAGE_BASE; }
 
 static void flush_row(void)
@@ -37,7 +38,7 @@ static void flush_row(void)
 	int p;
 	if (g_fill == 0) return;
 	while (g_fill < FLASH_ROW_SZ) g_row[g_fill++] = 0xFF;   /* pad */
-	if (g_off + FLASH_ROW_SZ <= APP_MAX) {
+	if (g_off + FLASH_ROW_SZ <= slot_max()) {
 		nvm_erase_row(g_base + g_off);
 		for (p = 0; p < (int)FLASH_ROW_SZ; p += FLASH_PAGE_SZ)
 			nvm_write_page(g_base + g_off + p, (const uint32_t *)(g_row + p));
@@ -52,7 +53,7 @@ void ota_begin(uint32_t total)
 	int t = !own_slot();
 	g_off = 0; g_fill = 0; g_total = total;
 	g_base = two_slots() ? SLOT_ADDR(t) : STAGE_OLD;
-	g_active = total != 0 && total <= APP_MAX;   /* else: ignore the body */
+	g_active = total != 0 && total <= slot_max();   /* else: ignore the body */
 	if (g_active && two_slots()) {
 		slot_load(&r);
 		if (r.valid & (1u << t)) { r.valid &= (uint8_t)~(1u << t); slot_save(&r); }   /* the version kept there is gone now */
@@ -147,9 +148,9 @@ int ota_finalize(void)
 	wdt_kick();
 	if (two_slots() && (foot || own)) {
 		slot_load(&r);
-		if (!(r.valid & (1u << own))) r.crc[own] = crc32((const uint8_t *)SLOT_ADDR(own), APP_MAX);
+		r.crc[own] = crc32((const uint8_t *)SLOT_ADDR(own), slot_max());   /* again: an older firmware may have counted 95 KiB */
 		wdt_kick();
-		r.crc[!own] = crc32((const uint8_t *)SLOT_ADDR(!own), APP_MAX);
+		r.crc[!own] = crc32((const uint8_t *)SLOT_ADDR(!own), slot_max());
 		r.valid  = 3;
 		r.active = (uint8_t)!own;
 		r.trial  = (uint8_t)foot;         /* an older firmware could not confirm */

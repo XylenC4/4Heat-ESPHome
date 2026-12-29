@@ -18,7 +18,7 @@
 - a *Rediscover stove datapoints* button;
 - links to *All datapoints*, *Wi-Fi*, *Firmware update* and *Log out*;
 - links to the [research tools](research-tools.md) *Probe scan* and *Listen mode*
-  (not in the encryption build).
+  (not in a build with `-DNO_RESEARCH`).
 
 ## Text lists
 

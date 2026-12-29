@@ -5,10 +5,16 @@
 #define BOOT_BASE     0x00000000u
 #define BOOT_SIZE     0x00002000u          /* 8 KiB  */
 #define APP_BASE      0x00002000u
-#define APP_MAX       0x00017C00u          /* 95 KiB, also LENGTH in flash.ld.in */
-#define DPNAME_BASE   0x00019C00u          /* 8 KiB: names given to endpoints */
+/* Bootloader | BOOT0 | BOOT1 | data (names, discovery list, settings).
+   Up to 1.15 the slots had 95 KiB, with the names between them and a 42 KiB
+   list. A bootloader with BOOT_MARK3 knows the 103 KiB slots; with an older
+   one the app keeps to APP_MAX_OLD (ota.c), so every mix still updates.     */
+#define APP_MAX       0x00019C00u          /* 103 KiB, also LENGTH in flash.ld.in */
+#define APP_MAX_OLD   0x00017C00u          /* 95 KiB: slots of a bootloader without BOOT_MARK3 */
 #define STAGE_BASE    0x0001BC00u          /* second firmware slot, as big as the first at APP_BASE */
-#define SCAN_BASE     0x00033800u          /* 42 KiB: list of the last discovery */
+#define DPNAME_BASE   0x00035800u          /* 8 KiB: names given to endpoints */
+#define DPNAME_PREV   0x00019C00u          /* their place up to 1.15 (now in BOOT0): moved at the start */
+#define SCAN_BASE     0x00037800u          /* 26 KiB: list of the last discovery */
 #define SCAN_END      0x0003E000u
 
 /* Up to 1.10.4 the staging area began at 0x20000 and held the list too. The
@@ -17,7 +23,8 @@
    and new can still be updated over Wi-Fi.                                   */
 #define STAGE_OLD     0x00020000u
 #define DPNAME_OLD    0x0001E000u
-#define BOOT_MARK     0x3250414Du
+#define BOOT_MARK     0x3250414Du          /* two slots of 95 KiB */
+#define BOOT_MARK3    0x3350414Du          /* two slots of 103 KiB */
 
 /* An upload goes to the slot that is not running and is started from there. The
    firmware is linked for BOOT0; the file brings a list of the addresses to

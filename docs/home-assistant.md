@@ -32,8 +32,9 @@ box while it is off. The key is kept in flash (`0x3EF00`).
 - Each connection starts with a key exchange of two X25519 operations, about
   1.9 s each at the module's 8 MHz: about 4 s in which the module does nothing
   else. Home Assistant waits up to 60 s.
-- Flash: the encryption takes about 11 KB, so this build leaves out the
-  [research tools](research-tools.md) (`NO_RESEARCH` in `build.sh`).
+- Flash: the encryption takes about 11 KB. Next to the research tools it
+  fits only in the 103 KB slots of 1.16; `EXTRA=-DNO_RESEARCH ./build.sh`
+  leaves the [research tools](research-tools.md) out.
 - Tested offline only: the module's API code on a PC behind a TCP port, with
   Home Assistant's client library (aioesphomeapi): right key, no key, wrong key,
   encryption off, and with a simulated 4 s key exchange. Runs on the module

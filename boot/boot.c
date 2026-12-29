@@ -24,7 +24,7 @@ __attribute__((section(".vectors"), used))
 void (* const g_vec[])(void) = {
 	(void(*)(void))&__stack_top,
 	Reset_Handler,
-	Default_Handler, Default_Handler, 0,0,0, (void(*)(void))BOOT_MARK, 0,0,0,
+	Default_Handler, Default_Handler, 0,0,0, (void(*)(void))BOOT_MARK3, 0,0,0,
 	Default_Handler, 0,0, Default_Handler, Default_Handler
 };
 

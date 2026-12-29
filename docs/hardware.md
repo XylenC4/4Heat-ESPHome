@@ -60,10 +60,10 @@ An ESP32-C6 left inside the case gives SWD over Wi-Fi: see
 | Address   | Region |
 |-----------|--------|
 | `0x00000` | bootloader (8 KB) |
-| `0x02000` | BOOT0: firmware (95 KB) |
-| `0x19C00` | names given to endpoints (8 KB) |
-| `0x1BC00` | BOOT1: firmware (95 KB) |
-| `0x33800` | list of the last discovery (42 KB) |
+| `0x02000` | BOOT0: firmware (103 KB) |
+| `0x1BC00` | BOOT1: firmware (103 KB) |
+| `0x35800` | names given to endpoints (8 KB) |
+| `0x37800` | list of the last discovery (26 KB: 2 bytes per answer, 8 more if it is not 0) |
 | `0x3E000` | config (Wi-Fi credentials) |
 | `0x3E400` | remembered stove datapoints |
 | `0x3E800` | web password (salted SHA-256) |
@@ -73,3 +73,8 @@ An ESP32-C6 left inside the case gives SWD over Wi-Fi: see
 | `0x3ED00` | text answers of the last discovery (two rows) |
 | `0x3EF00` | ESPHome API encryption key |
 | `0x3F000` | reserved (EEPROM emulation area set in the NVM user row; not erasable by the app) |
+
+Up to 1.15 the slots had 95 KB, the names sat between them at `0x19C00` and
+the list had 42 KB at `0x33800`. 1.16 moves the names at its first start and
+discovers again (the list has a new format); see
+[Firmware update](firmware-update.md#to-the-103-kb-slots-116).
