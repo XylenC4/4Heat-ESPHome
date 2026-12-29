@@ -262,7 +262,6 @@ int main(void)
 	wdt_init();               /* ~8 s watchdog: auto-reset if we ever hang */
 	nvm_init();
 	textlog_init();           /* its text answers (identity letters) */
-	probe_init();             /* answers of a previous probe or listen run */
 	dpname_move();
 	dpname_init();
 	stove_init();             /* remembered stove datapoints -> entities at boot */

@@ -41,16 +41,26 @@ So `J20017`, `J30017` and `J50017` are one reading. Settings (`B2xxxx`) from
 Like the original module, nothing about the stove is hardcoded.
 
 1. The board is identified first.
-2. On a board seen for the first time, every ID in these ranges is queried once
-   (about 19 minutes):
-   - `A20000`–`21999`
-   - `I20000`–`21999`, `30000`–`30999`, `40000`–`40999`, `50000`–`50999`
-   - `10000`–`10999` with each identity letter `C`/`E`/`G`/`R`/`T`
+2. On a board seen for the first time, the IDs of the list for that board are
+   queried once. The lists use the letters of the answers, as the page shows
+   them (`B` is asked as `A`, `J` as `I`, `D`/`F`/`H`/`S`/`U` as
+   `C`/`E`/`G`/`R`/`T`):
+
+   | List | IDs | Count | Used |
+   |------|-----|-------|------|
+   | Clima600 | `B20000-20197 J30000-30255 D10000 F10000 H10102` | 457, about 30 s | on a Clima600 |
+   | 4Heat stoves | the 45 IDs named in the stove table (with a few neighbours), `B` and `J` below 30000, and `D`/`F`/`H`/`S`/`U` `10000` | 81 | chosen on the page |
+   | Everything | `B20000-21999`, `J20000-21999`, `J30000-30999`, `J40000-40999`, `J50000-50999`, `D`/`F`/`H`/`S`/`U` `10000-10999` | 12000, about 19 minutes | on any other board |
+
+   On a Clima600 every other `J` ID repeats one of `J30000`–`J30255`, and `B`
+   answers only in `B20001`–`B20197`. It answers every `G` ID with `H10102`;
+   the module keeps only answers to the ID it asked, so the list asks `G10102`.
 3. Every ID that answers goes to the `/datapoints` page, which keeps the list
    in the browser (localStorage). The module keeps no list of its own: it only
    needs one for the first setup, and the chosen set is all it stores.
 
-- The module holds 32 answers in RAM until the page has taken them. While that
+- The module holds about 340 answers in RAM (a 3 KB buffer, shared with the
+  [research tools](research-tools.md)) until the page has taken them. While that
   buffer is full the discovery waits; without the page for 2 minutes it pauses
   (Home Assistant values are read meanwhile) and goes on when the page is open
   again. The status page then says it is waiting for the browser. **Keep the
@@ -71,7 +81,14 @@ Like the original module, nothing about the stove is hardcoded.
 - A different board (new identity, or most stored IDs no longer answering) is
   rediscovered; the page then chooses again.
 - A silent stove only marks the values unknown.
-- *Rediscover stove datapoints* on the status page starts a new discovery.
+- *Rediscover stove datapoints* on the status page starts a new discovery with
+  the list of the connected board.
+- On the `/datapoints` page, choose a list (the connected board's is marked
+  "connected") or type your own, e.g. `B20000-20197 J30000-30255 D10000`
+  (ranges with `-`, separated by spaces or commas; at most 48 ranges, all
+  within *Everything*), then *Start discovery*. It replaces the discovery kept
+  in the browser; the list is kept in the browser for next time. A discovery
+  that is running starts again with the new list.
 
 > Seen on one real stove board: it answers 5197 of the 7000 IDs. Its settings
 > are B20001–B20197; the read-only IDs are only 256 values, repeated every 256
@@ -90,22 +107,59 @@ values of the ESPHome set over it.
 
 ### Your own selection, names, units and limits
 
-- Choose which endpoints are offered to ESPHome (1 to 128). The box beside *ESP*
+- Choose which endpoints are offered to ESPHome (1 to 128). The box beside *ESPHome*
   selects all rows of the current view, as many as ESPHome can take (the page
   says if some were left out), or deselects everything.
-- *Automatic selection* makes the automatic choice again from the list in this
-  browser.
-- For endpoints in the ESPHome set, click the name to give it your own **name**
-  (32 bytes), **unit** (10 bytes) and **limits** (lowest and highest raw value,
-  both or none). Empty fields keep what the table has. Home Assistant shows
-  them, and its controls and the pencil icon accept only values within your
-  limits. 128 entries; when they are all used, those of endpoints no longer in
-  the set are reused.
+- Ticks and configuration are only changes on the page until you press **Save
+  ESPHome configuration**; the button counts them ("2 not saved"). They are kept
+  in this browser when you leave the page, and the page says so when you come
+  back. *Restore ESPHome selection* drops them: the page shows what the module
+  has again, and nothing is sent to the module or the controller.
+- For every ticked endpoint (also one just ticked), the gear icon in the
+  *Access* column (in front of *read now* and *write*), or a click on the name,
+  opens the configuration. **Apply** keeps it on the page (the row says "not
+  saved"); *Save ESPHome configuration* stores the ticks first, then the
+  configuration. In it: your own **name** (32 bytes), **unit** (10 bytes) and, for
+  values that can be written (`B`), **limits** (lowest and highest raw value,
+  both or none). Empty fields keep what the table has. The unit is free text:
+  with your own unit Home Assistant gets no device class (temperature,
+  pressure) to check it against. Home Assistant shows them, and its controls
+  and the pencil icon accept only values within your limits. 128 entries; when
+  they are all used, those of endpoints no longer in the set are reused.
 - Chosen or named endpoints are enabled in Home Assistant by default.
+- In the same dialog, an **update interval** (0–65535 s) says how often the
+  controller is asked for this value; see [Polling](#polling). The name column
+  shows it ("every 60 s").
+- **Bitwise** makes the value 8 on/off values as well: bits 0–7 get their own
+  rows below it (`J30070.0`–`J30070.7`) with their own tick for ESPHome, and are
+  on/off sensors in Home Assistant ("T2 buffer bottom bit 3", or with your
+  name). The byte itself keeps its tick. `J30016` (relay outputs of the
+  Clima600) is bitwise by default and its bits have names; untick *Bitwise* to
+  turn that off. At most 16 bitwise endpoints can have some of their bits left
+  out.
 
-All of this is kept in flash (`POST /dp-select`, `POST /dp-meta`). Home
-Assistant is disconnected briefly to read the new list. Names saved by 1.16 and
-older are kept.
+All of this is kept in flash (`POST /dp-select`, `POST /dp-meta`). A new
+selection, name, unit, limits or bitwise disconnect Home Assistant briefly so
+it reads the new list; a new interval does not. Names saved by 1.16 and older are kept.
+
+### Polling
+
+The ESPHome set is asked for in rounds, with 2 s between them. Without an
+update interval a datapoint is asked in every round, as before 1.19: about
+every 2–3 s with a handful of datapoints. With one, it is asked only when that
+many seconds have passed since its last answer, and Home Assistant keeps the
+last value meanwhile. A round in which nothing is due sends nothing.
+
+- A datapoint without a value yet (after a start, or after the controller was
+  gone) is asked in every round until it answers.
+- The controller counts as gone when none of the datapoints asked in a round
+  answers. With only one or two asked, it is asked again in the next round
+  first, so a single missed answer changes nothing.
+- So with long intervals for every datapoint, a controller that is switched
+  off is noticed only when the next one is due.
+
+A write, the arrow icon and the identity check every 10 minutes ask the
+controller regardless of the intervals.
 
 ### Read and write single values
 

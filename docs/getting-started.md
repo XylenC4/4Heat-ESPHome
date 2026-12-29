@@ -36,15 +36,11 @@ over SWD, also erase `0x3EA00`–`0x3EBFF` (the slot record), then BOOT0 starts.
 
 ### Updating from 1.10.4 or older
 
-The two firmware slots need the new bootloader, which can only be written over
-SWD. It does not touch the app or the settings.
-
-- With the old bootloader, uploads work as before (staged, then copied), but
-  there is no way back to the previous version, and a file over 80896 bytes
-  overwrites the stored list of endpoints, which is then discovered again.
-- App files from before 1.12.0 can still be uploaded. They only run in BOOT0;
-  if that one is running, the bootloader copies them there and no previous
-  version is kept.
+The bootloader of 1.10.4 and older has a single slot and takes at most 95 KB,
+so the current firmware cannot be uploaded through it. Write both files above
+over SWD. The settings are kept; endpoint names stored by the old version are
+not taken over. Updating from 1.12 to 1.17: see
+[Firmware update](firmware-update.md#to-the-116-kb-slots-118).
 
 ## 3. Connect it to your Wi-Fi
 
@@ -60,5 +56,7 @@ opens the page first chooses it. See [Login and password](login-and-password.md)
 
 ## 5. Add it to Home Assistant
 
-*Settings → Devices → ESPHome*, by the module's IP. See
-[Home Assistant](home-assistant.md).
+*Settings → Devices → ESPHome*, by the module's IP. Turn on the
+[encryption](home-assistant.md#encryption) first (*Firmware update → Home
+Assistant encryption*): it is off until then, and the status page warns about
+it. See [Home Assistant](home-assistant.md).

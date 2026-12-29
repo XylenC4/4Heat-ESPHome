@@ -54,6 +54,15 @@ int stove_link_info_unconfirmed(int i);   /* 1: from an answer with another ID *
 int  stove_parse_val(const char *val12, int32_t *out);   /* 0 = not a number */
 int  stove_decode(uint32_t key, const char *val12, int32_t *out);
 void stove_link_rescan(void);      /* forget nothing yet; rediscover now */
+/* the IDs a discovery asks, as text in the page's letters: "B20000-20197 J30000-30255 D10000" */
+typedef struct { char q; uint16_t from, to; } range_t;    /* query letter, ids inclusive */
+int  stove_link_ranges_parse(const char *t, int n, range_t *o);   /* o 0: only check */
+int  stove_link_ranges_text(char *b, int max, const range_t *r, int nr);
+int  stove_link_rescan_ranges(const char *t, int n);   /* own list, then rediscover: IDs, <0 refused */
+const char *stove_link_preset(int which);            /* 0 Clima600, 1 stoves, 2 everything (returns 0) */
+int  stove_link_preset_default(void);                /* by the connected device */
+const range_t *stove_link_all_ranges(int *n);
+const range_t *stove_link_disc_ranges(int *n);
 int  stove_link_sniff(uint32_t baud, uint32_t seconds);   /* listen only: 0 = busy, -1 = bad values */
 void stove_link_sniff_stop(void);
 uint32_t stove_link_sniff_left(void);

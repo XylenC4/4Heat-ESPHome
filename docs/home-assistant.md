@@ -2,7 +2,7 @@
 
 [Wiki home](README.md)
 
-The module speaks the **ESPHome native API** (TCP 6053, plaintext): no cloud, no
+The module speaks the **ESPHome native API** (TCP 6053, with optional encryption): no cloud, no
 MQTT broker, no custom Home Assistant plugin.
 
 ## Adding it
@@ -36,19 +36,19 @@ box while it is off. The key is kept in flash (`0x3EF00`).
 - Flash: the encryption takes about 11 KB. Next to the research tools it
   needs the 103 KB slots of 1.16 or the 116 KB slots of 1.18;
   `EXTRA=-DNO_RESEARCH ./build.sh` leaves the [research tools](research-tools.md) out.
-- Tested offline only: the module's API code on a PC behind a TCP port, with
-  Home Assistant's client library (aioesphomeapi): right key, no key, wrong key,
-  encryption off, and with a simulated 4 s key exchange. Runs on the module
-  (1.15.0-enc), not yet with a key set.
+- Tested on a PC with Home Assistant's client library (aioesphomeapi): right
+  key, no key, wrong key, encryption off, and a simulated 4 s key exchange. On
+  the module Home Assistant has been connected with a key since 1.17.0.
 
 ## Web interface switch
 
-The switch **Web interface** (Configuration section, on by default) turns all
-web pages of the module off: status, lists, settings, password, firmware
-upload. The ESPHome API stays, so Home Assistant keeps working, and the switch
-turns them back on. The setting is kept in flash.
+The switch **Web interface** (Configuration section, on by default) turns the
+module's web server off: port 80 is closed, open web connections end, and
+nothing answers there (status, lists, settings, password, firmware upload).
+The ESPHome API stays, so Home Assistant keeps working, and the switch opens
+port 80 again. The setting is kept in flash.
 
-The pages are open anyway:
+The web server runs anyway:
 
 - until Home Assistant has connected once (*paired*, kept in flash);
 - for 5 minutes after each start or reset of the module (one press of the

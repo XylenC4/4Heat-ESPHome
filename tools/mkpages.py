@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""app/www/*.html -> app/pages.h: every page of the module, gzip-compressed with
+"""app/www/*.html -> app/pages.h: every page of the module (and app/www/home.svg, the icon
+they share, without the head), gzip-compressed with
 the page head (HEAD_S from app/portal.c) in front. The firmware sends them as
 they are, with Content-Encoding: gzip (every browser takes it); live values come
 from text lists the page's script loads (/status.txt, /page.txt, ...). Lines that are only a
@@ -30,6 +31,16 @@ for name, fn in PAGES:
     html = head + '\n'.join(l for l in lines if not re.fullmatch(r'\s*/\*.*\*/\s*', l))
     z = hdr + gzip.compress(html.encode('utf-8'), 9, mtime=0) + b'\0'   # sizeof - 1 = length
     out.append('/* %s: %d bytes, %d gzip */' % (fn, len(html.encode()), len(z) - len(hdr) - 1))
+    out.append('static const char %s[%d] = {' % (name, len(z)))
+    for i in range(0, len(z), 20):
+        out.append('\t' + ','.join('0x%02x' % b for b in z[i:i + 20]) + ',')
+    out.append('};')
+# files without the page head, sent gzip-compressed like the pages; the browser keeps them a day
+for name, fn, ty in (('FILE_HOME_SVG', 'home.svg', 'image/svg+xml'),):
+    raw = open(os.path.join(ROOT, 'app', 'www', fn), 'rb').read().strip()
+    fh = ('HTTP/1.0 200 OK\r\nContent-Type:%s\r\nContent-Encoding:gzip\r\nCache-Control:max-age=86400\r\nConnection:close\r\n\r\n' % ty).encode()
+    z = fh + gzip.compress(raw, 9, mtime=0) + b'\0'
+    out.append('/* %s: %d bytes, %d gzip */' % (fn, len(raw), len(z) - len(fh) - 1))
     out.append('static const char %s[%d] = {' % (name, len(z)))
     for i in range(0, len(z), 20):
         out.append('\t' + ','.join('0x%02x' % b for b in z[i:i + 20]) + ',')

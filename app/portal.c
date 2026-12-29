@@ -19,10 +19,12 @@
 #include "probe.h"
 #include "textlog.h"
 #include "scanlog.h"
+#include "pagebuf.h"
 #include "wifi_join.h"
 #include "wifilog.h"
 #include "dpname.h"
 #include "dpinfo.h"
+#include "srvcheck.h"
 
 extern void reboot(void);
 /* set to request a live rescan (handled in main's loop); AP is dropped+rebuilt */
@@ -53,8 +55,6 @@ typedef struct {
 	int32_t  list;             /* streamed text: next entry to send, -1 = none */
 	uint8_t  lkind;            /* which: LIST_* */
 	uint8_t  lhead;            /* 1 = header lines still to send */
-	int32_t  lend;             /* LIST_PROBE: stop before this entry */
-	uint32_t lt;               /* LIST_SNIFF: ms of the next byte since the start */
 	uint32_t ip;               /* address of the browser (lockout after wrong passwords) */
 	uint8_t  auth;             /* AUTH_* of this request */
 	uint32_t ota_total;
@@ -82,6 +82,8 @@ static int8_t gHttpOk;     /* 1 = listening, 0 = not yet, -1 = failed */
 static uint8_t gAp;
 #define WEB_WINDOW_MS 300000u   /* web interface open after a reset, see web_blocked() */
 static uint8_t gWebWindowOver;  /* latched: g_ms wraps after 49 days */
+static uint8_t gRun;            /* between portal_start() and portal_stop() */
+static uint8_t gWebShut;        /* port 80 closed on purpose: web interface off in HA */
 static uint8_t gIp[4];
 static uint8_t gDnsBuf[512];
 static uint8_t gDnsResp[512];
@@ -95,10 +97,12 @@ static cli_t *cli_alloc(SOCKET s){ int i; for(i=0;i<NCLI;i++) if(!gCli[i].used){
 void portal_forget_sock(int8_t sock){ int i; for(i=0;i<NCLI;i++) if(gCli[i].used&&gCli[i].s==sock) gCli[i].used=0; }
 
 static void tx_done(cli_t *c, int ok);
+static void web_switch(void);
 void portal_tick(uint32_t ms){
 	int i;
 	gNow = ms;
 	if (ms >= WEB_WINDOW_MS) gWebWindowOver = 1;
+	web_switch();
 	for (i=0;i<NCLI;i++) if (gCli[i].used && gCli[i].sending && ms - gCli[i].txat > CLI_SEND_TMO) tx_done(&gCli[i], 0);
 	for (i=0;i<NCLI;i++)
 		if (gCli[i].used && ms - gCli[i].last > CLI_STALE_MS) {
@@ -391,36 +395,48 @@ static int page_stove_txt(char *b, int max)
 }
 
 /* One line per answer of the last discovery: "id;raw;name;readable value;flags",
-   A DPF_BITS datapoint is followed by "J30016.0;1;name;on;b" for each bit
+   A bitwise datapoint is followed by "J30016.0;1;name;on;b" for each bit
    ("eb": this bit is offered to ESPHome; the e of J30016 itself means the byte).
    ";min;max;divisor" follow if known: range of a setting (raw), decimals.
    flags: e = offered to ESPHome, n = named by the user, =J30070 = repeats that one.
    Sent in pieces of one buffer each (c->list = next entry). First line:
    "#discovery running;IDs asked;of;user's selection;max. selection;entries". */
 #ifndef NO_RESEARCH
-/* /probe.txt[?from=N]: "#running;done;total;entries;area;letters", then per entry
-   "index;letter;first ID;last ID;answers;frame as text;frame in hex". With from=
-   at most PROBE_CHUNK entries. */
-#define PROBE_CHUNK 200
+/* /probe.txt?from=seq and /sniff.txt?from=seq: what is in the page buffer
+   (pagebuf.h) from seq on; the request frees all before seq. The page keeps it.
+   Both start "#gen;first seq here;next seq;complete;" (gen 0: the buffer holds
+   something else), then
+   probe: "running;IDs asked;of;letters;range", per entry
+          "seq;letter;first ID;last ID;answers;frame as text;frame in hex";
+   listen: "listening;bytes;baud;seconds left;bytes lost", per burst
+          "seq;ms since the start;bytes in hex;as text;errors". */
+static int pb_head(char *b, int n, int max, uint8_t kind)
+{
+	int k = pagebuf_kind() == kind;
+	n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nCache-Control:no-store\r\nConnection:close\r\n\r\n#");
+	n=uapp(b,n,max,k ? pagebuf_gen() : 0u); b[n++]=';';
+	n=iapp(b,n,max,k ? (int)pagebuf_first() : 0); b[n++]=';';
+	n=iapp(b,n,max,k ? (int)pagebuf_next() : 0); b[n++]=';';
+	n=iapp(b,n,max,k && pagebuf_done()); b[n++]=';';
+	return n;
+}
+
 static int probe_fill(cli_t *c, char *b, int max)
 {
 	static const char hx[] = "0123456789ABCDEF";
 	int n = 0, k;
-	uint32_t cnt = probe_count(), i;
+	probeent_t e;
 	if (c->lhead) {
 		c->lhead = 0;
-		n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nCache-Control:no-store\r\nConnection:close\r\n\r\n#");
+		n=pb_head(b,n,max,PB_PROBE);
 		n=iapp(b,n,max,g_probe_on); b[n++]=';';
 		n=iapp(b,n,max,(int)g_probe_done); b[n++]=';';
 		n=iapp(b,n,max,(int)g_probe_total); b[n++]=';';
-		n=iapp(b,n,max,(int)cnt); b[n++]=';';
-		n=iapp(b,n,max,(int)probe_area()); b[n++]=';';
 		n=sapp(b,n,max,g_probe_letters); b[n++]=';';
 		if (g_probe_to != PROBE_PATTERN) { n=iapp(b,n,max,(int)g_probe_from); b[n++]='-'; n=iapp(b,n,max,(int)g_probe_to); }
 		b[n++]='\n';
 	}
-	for (; (uint32_t)c->list < cnt && c->list < c->lend && n < max - 90; c->list++) {
-		probeent_t e = probe_get((uint32_t)c->list);
+	for (; n < max - 100 && probe_entry((uint32_t)c->list, &e); c->list++) {
 		uint32_t v[2]; int j;
 		v[0] = e.id; v[1] = e.last;
 		n=iapp(b,n,max,(int)c->list); b[n++]=';'; b[n++]=(char)e.q; b[n++]=';';
@@ -431,65 +447,55 @@ static int probe_fill(cli_t *c, char *b, int max)
 		for (k = 0; k < 18; k++) { b[n++] = hx[(uint8_t)e.raw[k] >> 4]; b[n++] = hx[e.raw[k] & 15]; }
 		b[n++] = '\n';
 	}
-	i = (uint32_t)c->list;
-	if (i >= cnt || c->list >= c->lend) c->list = -1;
+	if (!probe_entry((uint32_t)c->list, &e)) c->list = -1;
 	if (!n) b[n++] = '\n';
 	return n;
 }
 
-/* /sniff.txt: "#listening;bytes;baud;seconds left;max", then one line per burst:
-   "ms since the first byte;bytes in hex;as text;errors" (a new line after a gap
-   of more than 3 byte times, after 32 bytes or at an error) */
 static int sniff_fill(cli_t *c, char *b, int max)
 {
 	static const char hx[] = "0123456789ABCDEF";
-	int n = 0, k, m;
-	uint32_t cnt = sniff_count(), gap = 30000u / (g_sniff_baud ? g_sniff_baud : 9600u) + 2u;
+	int n = 0, k;
+	sniffent_t e;
 	if (c->lhead) {
-		c->lhead = 0; c->lt = 0;
-		n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nCache-Control:no-store\r\nConnection:close\r\n\r\n#");
+		c->lhead = 0;
+		n=pb_head(b,n,max,PB_SNIFF);
 		n=iapp(b,n,max,g_sniff_on); b[n++]=';';
-		n=iapp(b,n,max,(int)cnt); b[n++]=';';
+		n=iapp(b,n,max,(int)g_sniff_bytes); b[n++]=';';
 		n=iapp(b,n,max,(int)g_sniff_baud); b[n++]=';';
 		n=iapp(b,n,max,(int)stove_link_sniff_left()); b[n++]=';';
-		n=iapp(b,n,max,(int)sniff_max()); b[n++]='\n';
+		n=iapp(b,n,max,(int)g_sniff_lost); b[n++]='\n';
 	}
-	while ((uint32_t)c->list < cnt && n < max - 140) {
-		sniffent_t e = sniff_get((uint32_t)c->list);
-		char t[33]; uint8_t er = 0;
-		c->lt += c->list ? e.dt : 0u;
-		n=iapp(b,n,max,(int)c->lt); b[n++]=';';
-		for (m = 0; m < 32; ) {
-			b[n++] = hx[e.c >> 4]; b[n++] = hx[e.c & 15];
-			t[m++] = (e.c >= ' ' && e.c < 0x7F && e.c != ';') ? (char)e.c : '.';
-			er |= e.f;
-			if ((uint32_t)++c->list >= cnt || e.f) break;
-			e = sniff_get((uint32_t)c->list);
-			if (e.dt > gap || e.f) break;
-			c->lt += e.dt;
-		}
-		b[n++]=';'; for (k = 0; k < m; k++) b[n++] = t[k]; b[n++]=';';
-		if (er & 1u) n=sapp(b,n,max,"parity ");
-		if (er & 2u) n=sapp(b,n,max,"framing ");
-		if (er & 4u) n=sapp(b,n,max,"overflow ");
-		if (er & SN_LOST) n=sapp(b,n,max,"lost ");
+	for (; n < max - 160 && sniff_entry((uint32_t)c->list, &e); c->list++) {
+		n=iapp(b,n,max,(int)c->list); b[n++]=';';
+		n=iapp(b,n,max,(int)e.ms); b[n++]=';';
+		for (k = 0; k < e.n; k++) { b[n++] = hx[e.c[k] >> 4]; b[n++] = hx[e.c[k] & 15]; }
+		b[n++]=';';
+		for (k = 0; k < e.n; k++) b[n++] = (e.c[k] >= ' ' && e.c[k] < 0x7F && e.c[k] != ';') ? (char)e.c[k] : '.';
+		b[n++]=';';
+		if (e.f & 1u) n=sapp(b,n,max,"parity ");
+		if (e.f & 2u) n=sapp(b,n,max,"framing ");
+		if (e.f & 4u) n=sapp(b,n,max,"overflow ");
+		if (e.f & SN_LOST) n=sapp(b,n,max,"lost before ");
 		b[n++]='\n';
 	}
-	if ((uint32_t)c->list >= cnt) c->list = -1;
+	if (!sniff_entry((uint32_t)c->list, &e)) c->list = -1;
 	if (!n) b[n++] = '\n';
 	return n;
 }
 
 #endif
-/* one datapoint: "ID;raw;name;shown;flags;lo;hi;div;unit", flags e = in the
-   ESPHome set, n/u/l = own name/unit/limits; then 8 rows for its bits. num = 0:
+/* one datapoint: "ID;raw;name;shown;flags;lo;hi;div;unit;interval", flags e = in
+   the ESPHome set, n/u/l/i = own name/unit/limits/update interval (s), w =
+   bitwise; then, if bitwise, 8 rows for its bits. num = 0:
    raw is the answer as text (or none). */
 static int dp_row(char *b, int n, int max, uint32_t key, int num, int32_t v, const char *raw)
 {
 	const dpinfo_t *d = dpinfo_find(key);
 	const char *own = dpname_get(key), *ou = dpname_unit(key), *unit = ou ? ou : d ? d->unit : 0, *txt = 0;
 	int32_t lo, hi;
-	int k, dp = stove_find(key), ol = dpname_lim(key, &lo, &hi);
+	int k, dp = stove_find(key), ol = dpname_lim(key, &lo, &hi), bw = stove_bitwise(key), tb = d && (d->flags & DPF_BITS);
+	uint32_t iv = dp >= 0 ? dpname_iv(key) : 0;
 	int rg = ol || (DP_LETTER(key) == 'B' && dp_range(key, &lo, &hi)), dv = !d ? 0 : d->flags & DPF_CENTI ? 100 : d->flags & DPF_DECI ? 10 : 0;
 	b[n++] = DP_LETTER(key); n=iapp(b,n,max,(int)DP_ID(key)); b[n++]=';';
 	if (num) n=iapp(b,n,max,(int)v);
@@ -500,7 +506,7 @@ static int dp_row(char *b, int n, int max, uint32_t key, int num, int32_t v, con
 	if (num) {
 		if (d && d->opts) txt = dpinfo_text(d, (uint32_t)v);
 		if (txt) n=sapp(b,n,max,txt);
-		else if (d && !(d->flags & DPF_BITS)) {
+		else if (d && !tb) {
 			uint32_t a = v < 0 ? 0u-(uint32_t)v : (uint32_t)v;
 			if (v < 0) b[n++]='-';
 			if (dv == 100) { n=iapp(b,n,max,(int)(a/100u)); b[n++]='.'; b[n++]=(char)('0'+a/10u%10u); b[n++]=(char)('0'+a%10u); }
@@ -510,19 +516,23 @@ static int dp_row(char *b, int n, int max, uint32_t key, int num, int32_t v, con
 		} else if (ou) { n=iapp(b,n,max,(int)v); b[n++]=' '; n=sapp(b,n,max,ou); }
 	}
 	b[n++]=';';
-	if (dp >= 0 && (!d || !(d->flags & DPF_BITS) || stove_bit_on(STOVE_BYTE))) b[n++]='e';
+	if (dp >= 0 && (!bw || stove_bit_on(dp, STOVE_BYTE))) b[n++]='e';
 	if (own) b[n++]='n';
 	if (ou) b[n++]='u';
 	if (ol) b[n++]='l';
+	if (iv) b[n++]='i';
+	if (bw) b[n++]='w';
 	b[n++]=';'; if (rg) n=iapp(b,n,max,(int)lo);
 	b[n++]=';'; if (rg) n=iapp(b,n,max,(int)hi);
 	b[n++]=';'; if (dv) n=iapp(b,n,max,dv);
 	b[n++]=';'; if (unit) n=sapp(b,n,max,unit);
+	if (iv) { b[n++]=';'; n=iapp(b,n,max,(int)iv); }
 	b[n++]='\n';
-	if (d && (d->flags & DPF_BITS)) for (k=0;k<8;k++) {   /* also before the first value: the page shows what is chosen */
+	if (bw) for (k=0;k<8;k++) {   /* also before the first value: the page shows what is chosen */
 		b[n++] = DP_LETTER(key); n=iapp(b,n,max,(int)DP_ID(key));
 		b[n++]='.'; b[n++]=(char)('0'+k); b[n++]=';'; if (num) b[n++]=(char)('0'+((uint32_t)v>>k&1u)); b[n++]=';';
-		n=sapp(b,n,max,d->opts[k].text); n=sapp(b,n,max, !num ? ";;" : (uint32_t)v>>k&1u ? ";on;" : ";off;"); if (dp >= 0 && stove_bit_on(k)) b[n++]='e'; b[n++]='b'; b[n++]='\n';
+		if (tb && d->opts) n=sapp(b,n,max,d->opts[k].text); else { n=sapp(b,n,max,"Bit "); b[n++]=(char)('0'+k); }
+		n=sapp(b,n,max, !num ? ";;" : (uint32_t)v>>k&1u ? ";on;" : ";off;"); if (dp >= 0 && stove_bit_on(dp, k)) b[n++]='e'; b[n++]='b'; b[n++]='\n';
 	}
 	return n;
 }
@@ -530,6 +540,18 @@ static int dp_row(char *b, int n, int max, uint32_t key, int num, int32_t v, con
 /* LIST_DP (/datapoints.txt): the ESPHome set with its live values, then the
    text answers of the identity letters. LIST_SCAN (/scan.txt?from=seq): the
    discovery's answers from seq on (scanlog.h), for the page to keep. */
+#ifndef NO_RESEARCH
+/* "?from=seq" after the path (at o): frees what is before, the list starts there */
+static void pb_from(cli_t *c, int o, uint8_t lkind, uint8_t kind)
+{
+	const char *p = c->buf + o;
+	uint32_t f = 0;
+	if (!strncmp(p, "?from=", 6)) for (p += 6; *p >= '0' && *p <= '9' && f < 10000000u; p++) f = f * 10u + (uint32_t)(*p - '0');
+	pagebuf_ack(kind, f, gNow);
+	if (pagebuf_kind() == kind && f < pagebuf_first()) f = pagebuf_first();
+	c->list = (int32_t)f; c->lkind = lkind; c->lhead = 1;
+}
+#endif
 static int list_fill(cli_t *c)
 {
 	char *b = c->buf;
@@ -558,7 +580,9 @@ static int list_fill(cli_t *c)
 			n=uapp(b,n,max,scanlog_gen()); b[n++]=';';
 			n=iapp(b,n,max,stove_link_scan_paused() || !scanlog_room()); b[n++]=';';
 			n=iapp(b,n,max,stove_link_board() == BOARD_CLIMA600); b[n++]=';';   /* the page's choice rule */
-			n=iapp(b,n,max,scanlog_done()); b[n++]='\n';
+			n=iapp(b,n,max,scanlog_done()); b[n++]=';';
+			{ int k; const range_t *r = stove_link_disc_ranges(&k); n += stove_link_ranges_text(b + n, max - n, r, k); }   /* what the discovery asks */
+			b[n++]='\n';
 		}
 	}
 	if (c->lkind == LIST_SCAN) {
@@ -599,7 +623,7 @@ static const char *op_text(int q)
 	       RESP("409 Conflict", "Not possible: unknown ID, or a discovery is running");
 }
 
-/* POST /dp-write "B20039 12" (raw value), POST /dp-meta "J30070;name;unit;lo;hi" and POST /dp-select "+J30070-B20005..." ('*' first: chosen automatically) */
+/* POST /dp-write "B20039 12" (raw value), POST /dp-meta "J30070;name;unit;lo;hi[;interval s]" and POST /dp-select "+J30070-B20005..." ('*' first: chosen automatically) */
 static int dp_edit(cli_t *c, int he, int name)
 {
 	const char *pw, *b = c->buf + he, *r;
@@ -626,11 +650,20 @@ static int dp_edit(cli_t *c, int he, int name)
 			} else r = op_text(q);
 		}
 	}
-	else if (name) {                               /* "J30070;name;unit;lo;hi", lo and hi empty = table limits */
-		const char *f[5]; int fl[5], q = 0, x; int32_t lv[2] = { 0, 0 };
+	else if (name) {                               /* "J30070;name;unit;lo;hi[;interval[;bitwise 0/1]]", lo and hi empty = table limits */
+		const char *f[7]; int fl[7], q = 0, x, bw = -1; int32_t lv[2] = { 0, 0 }; uint32_t iv = 0;
 		int st = 0;
-		for (x = 0; x <= cl; x++) if (x == cl || b[x] == ';') { if (q < 5) { f[q] = b + st; fl[q] = x - st; } q++; st = x + 1; }
+		for (x = 0; x <= cl; x++) if (x == cl || b[x] == ';') { if (q < 7) { f[q] = b + st; fl[q] = x - st; } q++; st = x + 1; }
 		r = 0;
+		if (q == 7) {                              /* bitwise: 8 on/off values in ESPHome */
+			if (fl[6] == 1 && (f[6][0] == '0' || f[6][0] == '1')) { bw = f[6][0] == '1'; q = 6; }
+			else { q = 0; r = RESP("400 Bad Request", "Not saved: bitwise 0 or 1"); }
+		}
+		if (q == 6) {                              /* interval in s, empty = every round */
+			for (x = 0; x < fl[5] && x < 6 && f[5][x] >= '0' && f[5][x] <= '9'; x++) iv = iv * 10u + (uint32_t)(f[5][x] - '0');
+			if (x != fl[5] || iv > DPIV_MAX) { q = 0; r = RESP("400 Bad Request", "Not saved: update interval 0 to 65535 s"); }
+			else q = 5;
+		}
 		if (q == 5 && fl[0] == 6 && stove_parse_key(f[0], &key) && stove_find(key) >= 0 && (fl[3] > 0) == (fl[4] > 0)) {
 			for (x = 0; x < 2; x++) {
 				const char *t = f[3 + x]; int m = fl[3 + x], y = 0, neg = m && t[0] == '-';
@@ -639,9 +672,13 @@ static int dp_edit(cli_t *c, int he, int name)
 				if (neg) lv[x] = -lv[x];
 			}
 			if (q) {
-				k = dpname_set_meta(key, f[1], fl[1], f[2], fl[2], fl[3] > 0, lv[0], lv[1]);
+				int was = stove_bitwise(key);
+				const dpinfo_t *d = dpinfo_find(key);
+				if (bw < 0) bw = was;                  /* not given: as it is */
+				k = dpname_set_meta(key, f[1], fl[1], f[2], fl[2], fl[3] > 0, lv[0], lv[1], iv, bw != (d && (d->flags & DPF_BITS)));
+				if (k >= 0 && stove_bitwise(key) != was) stove_bits_all(key);   /* all 8 bits and the byte */
 				if (!k) esphome_renamed();
-				r = !k ? RESP("200 OK", "Saved. Home Assistant reconnects.") : k == -2 ? RESP("409 Conflict", "All 128 places are used") :
+				r = !k ? RESP("200 OK", "Saved. Home Assistant reconnects.") : k == 1 ? RESP("200 OK", "Saved.") : k == -2 ? RESP("409 Conflict", "All 128 places are used") :
 				    RESP("400 Bad Request", "Not saved: name at most 32, unit at most 10 characters (umlauts count twice), no ;, lowest limit first");
 			}
 		}
@@ -651,6 +688,7 @@ static int dp_edit(cli_t *c, int he, int name)
 		r = !k ? RESP("200 OK", "Selection saved. Home Assistant reconnects.") :
 		    k == -2 ? RESP("409 Conflict", "Not saved: more than 128 endpoints") :
 		    k == -3 ? RESP("409 Conflict", "Not saved: keep at least one endpoint") :
+		    k == -4 ? RESP("409 Conflict", "Not saved: at most 16 bitwise endpoints with some of their bits left out") :
 		              RESP("400 Bad Request", "Not saved: unknown endpoint, or a discovery is running");
 	}
 	return resp_put(c->buf, sizeof(c->buf), r);
@@ -773,6 +811,7 @@ static int gate(cli_t *c, int he)
 		page = !strncmp(b, "GET ", 4) && strncmp(b, "GET /dp-", 8);
 		if (e) for (e++; *e && *e != ' ' && *e != '?'; e++) if (*e == '.') page = 0;   /* /x.txt, /x.js */
 	}
+	if (!strncmp(b, "GET /home.svg", 13)) return 0;            /* the home icon: no secret, also before a password is set */
 	if (!otapw_is_set()) {	/* first start: only setting a password, no login */
 		if (pwpage || pwset) return 0;
 		if (page)
@@ -809,6 +848,9 @@ static void handle_request(cli_t *c)
 		n = web_set(1) ? sapp(c->buf,0,sizeof(c->buf),"HTTP/1.0 303 See Other\r\nLocation: /\r\nConnection:close\r\n\r\n")
 		               : resp_put(c->buf, sizeof(c->buf), RESP("500 Internal Server Error", "Could not save"));
 		esphome_web_changed();
+	} else if (!strncmp(c->buf, "GET /home.svg", 13)) {
+		tx_start_p(c, FILE_HOME_SVG, sizeof(FILE_HOME_SVG) - 1);
+		return;
 	} else if (!strncmp(c->buf, "GET /login", 10)) {
 		tx_start_p(c, PAGE_LOGIN, sizeof(PAGE_LOGIN) - 1);
 		return;
@@ -866,8 +908,27 @@ static void handle_request(cli_t *c)
 		n = resp_put(c->buf, sizeof(c->buf), ok ? RESP("200 OK", "Saved. Enter the key in Home Assistant when it asks (or remove it there if off).")
 		                                        : RESP("400 Bad Request", "Not saved: new, off, or a key of 44 base64 characters"));
 	} else if (!gAp && !strncmp(c->buf, "POST /stove-rescan", 18)) {
-		stove_link_rescan();
-		n = sapp(c->buf,0,sizeof(c->buf),"HTTP/1.0 303 See Other\r\nLocation: /\r\nConnection:close\r\n\r\n");
+		const char *v; int vn = hdr_str(c->buf, he, "X-Range", &v), k;
+		if (vn <= 0) {                             /* the status page's button: the list of the connected device */
+			stove_link_rescan();
+			n = sapp(c->buf,0,sizeof(c->buf),"HTTP/1.0 303 See Other\r\nLocation: /datapoints?d=1\r\nConnection:close\r\n\r\n");   /* the page follows the discovery */
+		} else if ((k = stove_link_rescan_ranges(v, vn)) > 0) {
+			n = sapp(c->buf,0,sizeof(c->buf),"HTTP/1.0 200 OK\r\nContent-Type:text/plain\r\nConnection:close\r\n\r\nDiscovery started: ");
+			n = iapp(c->buf,n,sizeof(c->buf),k); n = sapp(c->buf,n,sizeof(c->buf)," IDs.");
+		} else n = resp_put(c->buf, sizeof(c->buf), k == -2 ? RESP("400 Bad Request", "Not started: outside what a discovery may ask (see Everything)")
+		                                         : k == -3 ? RESP("400 Bad Request", "Not started: at most 48 ranges")
+		                                         : RESP("400 Bad Request", "Not started: IDs like B20000-20197 J30000-30255 D10000"));
+	} else if (!strncmp(c->buf, "GET /dp-ranges.txt", 18)) {   /* the lists per device; first line: the connected device's */
+		int i, k; const range_t *r;
+		static const char *const nm[3] = { "Clima600", "4Heat stoves (named IDs)", "Everything" };
+		n = sapp(c->buf,0,sizeof(c->buf),"HTTP/1.0 200 OK\r\nContent-Type:text/plain\r\nCache-Control:no-store\r\nConnection:close\r\n\r\n#");
+		n = iapp(c->buf,n,sizeof(c->buf),stove_link_preset_default());
+		for (i = 0; i < 3; i++) {
+			c->buf[n++] = '\n'; n = sapp(c->buf,n,sizeof(c->buf),nm[i]); c->buf[n++] = ';';
+			if (stove_link_preset(i)) n = sapp(c->buf,n,sizeof(c->buf),stove_link_preset(i));
+			else { r = stove_link_all_ranges(&k); n += stove_link_ranges_text(c->buf + n, (int)sizeof(c->buf) - n, r, k); }
+		}
+		c->buf[n++] = '\n';
 	} else if (!strncmp(c->buf, "GET /stove.txt", 14)) {
 		n = page_stove_txt(c->buf, sizeof(c->buf));
 	} else if (!strncmp(c->buf, "GET /scan.txt?from=", 19)) {   /* also frees what is before */
@@ -882,7 +943,7 @@ static void handle_request(cli_t *c)
 		n = list_fill(c);
 #ifndef NO_RESEARCH
 	} else if (!strncmp(c->buf, "GET /sniff.txt", 14)) {
-		c->list = 0; c->lkind = LIST_SNIFF; c->lhead = 1;
+		pb_from(c, 14, LIST_SNIFF, PB_SNIFF);
 		n = list_fill(c);
 	} else if (!strncmp(c->buf, "GET /sniff", 10)) {
 		tx_start_p(c, PAGE_SNIFF, sizeof(PAGE_SNIFF) - 1);
@@ -897,14 +958,9 @@ static void handle_request(cli_t *c)
 		else if (!strncmp(c->buf, "POST /sniff-stop", 16)) { stove_link_sniff_stop(); n = resp_put(c->buf, sizeof(c->buf), RESP("200 OK", "Stopped")); }
 		else { k = stove_link_sniff(baud ? baud : 9600u, sec ? sec : 600u);
 			n = resp_put(c->buf, sizeof(c->buf), k > 0 ? RESP("200 OK", "Listening") : k < 0 ? RESP("400 Bad Request", "Baud 1200-250000, at most 3600 s")
-			             : RESP("409 Conflict", "Busy: discovery, probe, listening or upload running")); }
+			             : RESP("409 Conflict", "Busy: discovery (also one waiting for the Datapoints page), probe or listening running")); }
 	} else if (!strncmp(c->buf, "GET /probe.txt", 14)) {
-		c->list = 0; c->lkind = LIST_PROBE; c->lhead = 1; c->lend = 0x7FFFFFFF;
-		if (!strncmp(c->buf + 14, "?from=", 6)) {      /* one chunk from this entry */
-			const char *p = c->buf + 20;
-			while (*p >= '0' && *p <= '9' && c->list < 100000) c->list = c->list * 10 + (*p++ - '0');
-			c->lend = c->list + PROBE_CHUNK;
-		}
+		pb_from(c, 14, LIST_PROBE, PB_PROBE);
 		n = list_fill(c);
 	} else if (!strncmp(c->buf, "GET /probe", 10)) {
 		tx_start_p(c, PAGE_PROBE, sizeof(PAGE_PROBE) - 1);
@@ -924,7 +980,7 @@ static void handle_request(cli_t *c)
 		(void)pw; (void)pn;
 		n = resp_put(c->buf, sizeof(c->buf), c->auth != AUTH_OK ? RESP("401 Unauthorized", "Refused: log in first")
 		             : (k = ln > 0 ? stove_link_probe(l, ln, rg[0], rg[1]) : stove_link_probe(PROBE_DEFAULT, sizeof(PROBE_DEFAULT) - 1, rg[0], rg[1])) > 0 ? RESP("200 OK", "Probe started")
-		             : k < 0 ? RESP("400 Bad Request", "Letters: only " PROBE_ALLOWED " (B and J write); range: from-to, at most 5000 IDs") : RESP("409 Conflict", "Busy: discovery, probe or upload running"));
+		             : k < 0 ? RESP("400 Bad Request", "Letters: only " PROBE_ALLOWED " (B and J write); range: from-to, at most 5000 IDs") : RESP("409 Conflict", "Busy: discovery (also one waiting for the Datapoints page), probe or listening running"));
 #endif
 	} else if (!strncmp(c->buf, "GET /datapoints", 15)) {
 		tx_start_p(c, PAGE_DATAPOINTS, sizeof(PAGE_DATAPOINTS) - 1);
@@ -1132,7 +1188,41 @@ void portal_sock_cb(int8_t sock, uint8_t u8Msg, void *pvMsg)
 }
 
 /* ---------- lifecycle ---------- */
-int portal_listening(void) { return gHttpOk; }
+/* closed on purpose counts as open: the server check must not restart it */
+int portal_listening(void) { return gWebShut ? 1 : gHttpOk; }
+
+static void http_open(void){
+	struct sockaddr_in a;
+	memset(&a,0,sizeof(a));
+	a.sin_family=AF_INET; a.sin_addr.s_addr=0; a.sin_port=_htons(80);
+	gHttp = socket(AF_INET, SOCK_STREAM, 0);
+	gHttpOk = gHttp >= 0 ? 0 : -1;
+	if (gHttp >= 0) bind(gHttp,(struct sockaddr*)&a,sizeof(a));
+}
+
+static void http_close(void){
+	int i;
+	for (i=0;i<NCLI;i++) if (gCli[i].used){ close(gCli[i].s); gCli[i].used=0; }
+	if (gHttp>=0){ close(gHttp); gHttp=-1; }
+	gHttpOk = 0;
+}
+
+/* Web interface switch in HA off (and paired, 5 min after a reset over, not in
+   setup mode): no web server at all, port 80 refuses connections. Switched on
+   again: port 80 is opened again and checked like after a start. */
+static void web_switch(void){
+	int off;
+	if (!gRun) return;
+	off = web_blocked();
+	if (off && !gWebShut) {
+		http_close(); gWebShut = 1;
+		mb_log("portal: web server off (Home Assistant)");
+	} else if (!off && gWebShut) {
+		gWebShut = 0; http_open();
+		mb_log("portal: web server on");
+		srv_check_started(gNow);
+	}
+}
 
 void portal_start(uint8_t ap_mode, uint32_t own_ip_le)
 {
@@ -1145,9 +1235,9 @@ void portal_start(uint8_t ap_mode, uint32_t own_ip_le)
 	memset(&a,0,sizeof(a));
 	a.sin_family=AF_INET; a.sin_addr.s_addr=0;
 
-	gHttp = socket(AF_INET, SOCK_STREAM, 0);
-	gHttpOk = gHttp >= 0 ? 0 : -1;
-	if (gHttp >= 0) { a.sin_port=_htons(80); bind(gHttp,(struct sockaddr*)&a,sizeof(a)); }
+	gRun = 1;
+	gWebShut = web_blocked();
+	if (gWebShut) { gHttp = -1; gHttpOk = 0; } else http_open();
 
 	if (ap_mode) {
 		gDns = socket(AF_INET, SOCK_DGRAM, 0);
@@ -1160,9 +1250,7 @@ void portal_start(uint8_t ap_mode, uint32_t own_ip_le)
 
 void portal_stop(void)
 {
-	int i;
-	gHttpOk = 0;
-	for (i=0;i<NCLI;i++) if (gCli[i].used){ close(gCli[i].s); gCli[i].used=0; }
-	if (gHttp>=0){ close(gHttp); gHttp=-1; }
+	gRun = 0; gWebShut = 0;
+	http_close();
 	if (gDns >=0){ close(gDns);  gDns =-1; }
 }

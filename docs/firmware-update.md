@@ -95,8 +95,10 @@ BOOT1 covers the old place of the names, so the order matters:
    BOOT1 is no longer where the bootloader looks).
 
 Under the 1.16 bootloader 1.18 accepts only files up to 103 KB, and `mkota.py`
-says when a build is bigger. With the ESP32 bridge, steps 1 and 2 can also be
+says when a build is bigger. From 1.12–1.15 (95 KB slots) do steps 1 and 2
+with `EXTRA=-DNO_RESEARCH ./build.sh` (about 92 KB), and upload the full build
+after step 3; this way is not tested yet. With the ESP32 bridge, steps 1 and 2 can also be
 one write of `build/fw_a.bin` to `0x2000`.
 
-Updating from 1.10.4 or older needs the new bootloader first, see
+Updating from 1.10.4 or older needs both files written over SWD, see
 [Getting started](getting-started.md#updating-from-1104-or-older).

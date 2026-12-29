@@ -23,6 +23,7 @@ typedef struct {
 	int32_t  val;      /* raw value, no scaling (saturated to int32)  */
 	uint8_t  valid;    /* a value is known (received, stove answering) */
 	uint8_t  dirty;    /* changed since last push to Home Assistant   */
+	uint16_t off;      /* bitwise datapoint: bits (8 = the byte) not chosen */
 } dp_t;
 
 extern dp_t     g_dp[DP_MAX];          /* sorted by key */
@@ -43,13 +44,18 @@ void     stove_set_value(int idx, uint8_t valid, int32_t val);
 /* The user chose the set: discoveries on the same board keep it. */
 int      stove_user_set(void);
 /* text: "+J30070 -B20005 ..." 0 = ok, -1 = syntax or unknown endpoint, -2 = more
-   than DP_MAX, -3 = none left */
+   than DP_MAX, -3 = none left, -4 = more than STOVE_BW_MAX with bits left out */
 int      stove_select(const char *text, int n);
-/* A DPF_BITS datapoint in the set: is its bit b (0..7) or the whole byte
-   (STOVE_BYTE) chosen? In stove_select() "2J30016" adds bit 2, "cJ30016"
-   removes it, "+J30016" and "-J30016" mean the byte. */
+/* Bitwise datapoints (DPF_BITS in the table, like J30016, or so set by the
+   user: dpname_bitx() turns the table's choice around) give 8 on/off values.
+   Is bit b (0..7) or the whole byte (STOVE_BYTE) of g_dp[j] chosen? In
+   stove_select() "2J30016" adds bit 2, "cJ30016" removes it, "+J30016" and
+   "-J30016" mean the byte. At most STOVE_BW_MAX of them may have bits left out. */
 #define STOVE_BYTE 8
-int      stove_bit_on(int b);
+#define STOVE_BW_MAX 16
+int      stove_bitwise(uint32_t key);
+int      stove_bit_on(int j, int b);
+void     stove_bits_all(uint32_t key);  /* bitwise turned on or off: all its bits chosen */
 void     stove_select_auto(void);      /* back to an automatic set (adopt it next) */
 int      stove_parse_key(const char *s, uint32_t *key);   /* "J30070" */
 

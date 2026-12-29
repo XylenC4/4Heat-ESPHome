@@ -45,10 +45,7 @@ SECTIONS
   .wifilog 0x20005000 (NOLOAD) : { KEEP(*(.wifilog)) } > RAM
   ASSERT(SIZEOF(.wifilog) <= 0xE00, "Wi-Fi log too big: the stack needs the rest")
 
-  /* Change log of the endpoints (endpoints.c), same rules */
-  .ephist 0x20004400 (NOLOAD) : { KEEP(*(.ephist)) } > RAM
-  ASSERT(SIZEOF(.ephist) <= 0xC00, "change log runs into the Wi-Fi log")
-  ASSERT(__bss_end <= 0x20004400, ".bss runs into the change log")
+  ASSERT(__bss_end <= 0x20005000, ".bss runs into the Wi-Fi log")
 
   /* Survives a pin reset (not zeroed by startup, above the stack): used for
      double-reset detection. */

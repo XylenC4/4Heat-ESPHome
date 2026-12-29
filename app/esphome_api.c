@@ -71,7 +71,7 @@
 #define API_VER_MINOR 10
 
 /* firmware version, shown on Home Assistant's device page (DeviceInfo) */
-#define FW_VERSION     "1.18.0"
+#define FW_VERSION     "1.19.0"
 
 #define KEY_BTN_ON     9u      /* datapoint keys have a letter in bits 24..31 */
 #define KEY_BTN_OFF    10u
@@ -98,8 +98,8 @@
 /* entity index: 0..2 buttons, 3 LED brightness, 4 thermostat (only listed when
    the stove has state + setpoint), 5 web interface switch, then one entity per datapoint (sensor, text
    sensor, select or number, by dpinfo.c), then a raw number control for every
-   B datapoint the table does not turn into a control, then the 8 bits of the
-   DPF_BITS datapoint. */
+   B datapoint the table does not turn into a control, then the 8 bits of
+   every bitwise datapoint (stove_bitwise()). */
 #define IDX_LED     NBTN
 #define IDX_CLIMATE (NBTN + 1)
 #define IDX_WEB     (NBTN + 2)
@@ -122,10 +122,11 @@ static int prim_kind(int j){
 }
 static int has_raw_number(int j){ return DP_LETTER(g_dp[j].key) == 'B' && !is_control(j) && !stove_link_readonly(); }
 static int n_raw(void){ int j, n = 0; for (j=0;j<(int)g_dp_count;j++) if (has_raw_number(j)) n++; return n; }
-static int is_bits(int j){ const dpinfo_t *i = dp_info(j); return i && (i->flags & DPF_BITS); }
-static int bits_dp(void){ int j; for (j=0;j<(int)g_dp_count;j++) if (is_bits(j)) return j; return -1; }
+static int is_bits(int j){ return stove_bitwise(g_dp[j].key); }
+static int n_bits(void){ int j, n = 0; for (j=0;j<(int)g_dp_count;j++) if (is_bits(j)) n++; return n; }
+static int nth_bits(int k){ int j; for (j=0;j<(int)g_dp_count;j++) if (is_bits(j) && k-- == 0) return j; return -1; }
 static int idx_bits(void) { return IDX_DP0 + (int)g_dp_count + n_raw(); }
-static int nent(void) { return idx_bits() + (bits_dp() >= 0 ? 8 : 0); }
+static int nent(void) { return idx_bits() + 8 * n_bits(); }
 static int nth_raw(int k){ int j; for (j=0;j<(int)g_dp_count;j++) if (has_raw_number(j) && k-- == 0) return j; return -1; }
 static float dp_float(int j){
 	const dpinfo_t *i = dp_info(j);
@@ -276,7 +277,7 @@ static void list_dp(apicli_t *c, pbuf *p, int j){
 	const dpinfo_t *i = dp_info(j);
 	uint32_t key = g_dp[j].key;
 	const char *own = dpname_get(key);
-	if (is_bits(j) && !stove_bit_on(STOVE_BYTE)) return;
+	if (is_bits(j) && !stove_bit_on(j, STOVE_BYTE)) return;
 	/* unknown IDs are disabled, unless the user named or chose them */
 	int k = prim_kind(j), off = own || stove_user_set() ? 0 : i ? (i->flags & DPF_DISABLED) != 0 : 1;
 	char oid[12], name[12];
@@ -290,7 +291,7 @@ static void list_dp(apicli_t *c, pbuf *p, int j){
 		pb_opt_string(p, 6, u ? u : i ? i->unit : 0);
 		if (i && (i->flags & DPF_CENTI)) pb_varint_field(p, 7, (i->flags & DPF_TEMP) ? 1 : 2);   /* decimals */
 		if (i && (i->flags & DPF_DECI)) pb_varint_field(p, 7, 1);
-		pb_opt_string(p, 9, dev_class(i));
+		pb_opt_string(p, 9, u ? 0 : dev_class(i));    /* an own unit is free text: no device class to check it against */
 		pb_varint_field(p, 10, SC_MEASUREMENT);
 		pb_opt_bool(p, 12, off);
 		put_category(p, 13, i);
@@ -316,27 +317,36 @@ static void list_dp(apicli_t *c, pbuf *p, int j){
 		put_category(p, 10, i);
 		pb_opt_string(p, 11, u ? u : i->unit);
 		pb_varint_field(p, 12, NUMBER_MODE_BOX);
-		pb_opt_string(p, 13, dev_class(i));
+		pb_opt_string(p, 13, u ? 0 : dev_class(i));
 		enq(c, MT_LIST_NUMBER, gScratch, p->len);
 	}
 }
 
+/* the table's names for a DPF_BITS datapoint, else "<name> bit 3" */
 static void list_bit(apicli_t *c, int j, int b){
 	const dpinfo_t *i = dp_info(j);
-	char oid[24];
+	int tb = i && (i->flags & DPF_BITS) && i->opts;
+	const char *own = dpname_get(g_dp[j].key);
+	char oid[24], name[DPNAME_LEN + 8];
 	pbuf p;
-	if (!stove_bit_on(b)) return;
+	if (!stove_bit_on(j, b)) return;
 	pb_init(&p, gScratch, sizeof(gScratch));
-	strcpy(oid, i->oid); strcat(oid, "_0"); oid[strlen(oid)-1] = (char)('0' + b);
+	if (i) strcpy(oid, i->oid); else dp_label(oid, g_dp[j].key, 1);
+	strcat(oid, "_0"); oid[strlen(oid)-1] = (char)('0' + b);
+	if (tb) strcpy(name, i->opts[b].text);
+	else {
+		if (own) strcpy(name, own); else if (i) strcpy(name, i->name); else dp_label(name, g_dp[j].key, 0);
+		strcat(name, " bit 0"); name[strlen(name)-1] = (char)('0' + b);
+	}
 	pb_string(&p, 1, oid);
 	pb_fixed32(&p, 2, KEY_BIT(g_dp[j].key, b));
-	pb_string(&p, 3, i->opts[b].text);
-	pb_opt_bool(&p, 7, !stove_user_set() && !(i->min >> b & 1));   /* disabled_by_default */
+	pb_string(&p, 3, name);
+	pb_opt_bool(&p, 7, tb && !stove_user_set() && !(i->min >> b & 1));   /* disabled_by_default */
 	enq(c, MT_LIST_BINARY, gScratch, p.len);
 }
 static void send_bit_state(apicli_t *c, int j, int b){
 	pbuf p;
-	if (!stove_bit_on(b)) return;
+	if (!stove_bit_on(j, b)) return;
 	pb_init(&p, gScratch, sizeof(gScratch));
 	pb_fixed32(&p, 1, KEY_BIT(g_dp[j].key, b));
 	if (g_dp[j].valid) pb_opt_bool(&p, 2, (uint32_t)g_dp[j].val >> b & 1);
@@ -348,7 +358,7 @@ static void send_list_idx(apicli_t *c, int idx){
 	static const char *const btn_name[NBTN] = { "Power on", "Power off", "Unblock" };
 	static const char *const btn_icon[NBTN] = { "mdi:power", "mdi:power-off", "mdi:lock-open-variant" };
 	pbuf p; pb_init(&p, gScratch, sizeof(gScratch));
-	if (idx >= idx_bits()) { if (bits_dp() >= 0) list_bit(c, bits_dp(), idx - idx_bits()); return; }
+	if (idx >= idx_bits()) { int j = nth_bits((idx - idx_bits()) / 8); if (j >= 0) list_bit(c, j, (idx - idx_bits()) % 8); return; }
 	if (idx < NBTN) {                                 /* stove command buttons */
 		int b = idx;
 		if (stove_link_readonly()) return;
@@ -462,7 +472,7 @@ static void send_state_idx(apicli_t *c, int idx){
 		return;
 	}
 	if (idx < IDX_DP0) return;                       /* buttons have no state */
-	if (idx >= idx_bits()) { if (bits_dp() >= 0) send_bit_state(c, bits_dp(), idx - idx_bits()); return; }
+	if (idx >= idx_bits()) { int j = nth_bits((idx - idx_bits()) / 8); if (j >= 0) send_bit_state(c, j, (idx - idx_bits()) % 8); return; }
 	if (idx >= IDX_DP0 + (int)g_dp_count) {          /* raw number control */
 		int j = nth_raw(idx - IDX_DP0 - (int)g_dp_count);
 		if (j >= 0) send_raw_number_state(c, j);
@@ -471,7 +481,7 @@ static void send_state_idx(apicli_t *c, int idx){
 	{
 		int j = idx - IDX_DP0, k = prim_kind(j);
 		dp_t *d = &g_dp[j];
-		if (is_bits(j) && !stove_bit_on(STOVE_BYTE)) return;
+		if (is_bits(j) && !stove_bit_on(j, STOVE_BYTE)) return;
 		if (k == DPK_SENSOR || k == DPK_NUMBER) {
 			pb_fixed32(&p, 1, k == DPK_NUMBER ? d->key | KEY_NUMBER_BIT : d->key);
 			if (d->valid) pb_opt_float(&p, 2, dp_float(j));
@@ -505,12 +515,15 @@ static void send_dp_states(apicli_t *c, int j){
 
 /* queue as much of a pending entity list / state dump as fits */
 static void pump(apicli_t *c){
+	int ne;
+	if (c->list_pos < 0 && c->state_pos < 0) return;
+	ne = nent();                                  /* once: it looks up every datapoint */
 	while (c->list_pos >= 0 && room(c)) {
-		if (c->list_pos < nent()) send_list_idx(c, c->list_pos++);
+		if (c->list_pos < ne) send_list_idx(c, c->list_pos++);
 		else { enq(c, MT_LIST_DONE, gScratch, 0); c->list_pos = -1; }
 	}
 	while (c->list_pos < 0 && c->state_pos >= 0 && room(c)) {
-		if (c->state_pos < nent()) send_state_idx(c, c->state_pos++);
+		if (c->state_pos < ne) send_state_idx(c, c->state_pos++);
 		else c->state_pos = -1;
 	}
 }

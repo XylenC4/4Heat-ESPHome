@@ -1,12 +1,18 @@
 <style>body{max-width:1100px}pre{font-size:12px;white-space:pre-wrap;word-break:break-all;background:#f6f6f6;padding:8px;border-radius:6px}.f{display:flex;gap:6px;flex-wrap:wrap}.f input,.f select{width:auto}small{color:#777}</style>
-<h2>Listen to the controller</h2><p><small>For research: the module sends nothing and records every byte the controller sends, with the time and line errors, for the time chosen (or until Stop). Polling and Home Assistant values pause meanwhile. Start it, then switch the controller off and on. A bootloader may talk at another speed: many framing errors mean the wrong baud rate. Afterwards the module checks the controller again. Replaces the probe answers. <a href=/sniff.txt>/sniff.txt</a> as text.</small></p>
+<h2><a href=/ title="Main page"><img src=/home.svg width=22 height=22 alt="Main page" style="vertical-align:-2px;margin-right:8px"></a>Listen to the controller</h2><p><small>For research: the module sends nothing and records every byte the controller sends, with the time and line errors, for the time chosen (or until Stop). Polling and Home Assistant values pause meanwhile. Start it, then switch the controller off and on. A bootloader may talk at another speed: many framing errors mean the wrong baud rate. Afterwards the module checks the controller again. What it hears goes to this page and is kept in this browser: keep the page open, the module holds only about 3 KB and loses what does not fit. <a href=/sniff.txt>/sniff.txt</a>: what the module still holds, as text.</small></p>
 <div class=f><select id=b><option>9600<option>1200<option>2400<option>4800<option>14400<option>19200<option>38400<option>57600<option>115200</select><input id=d type=number value=10 min=1 max=60 style=width:6em> min<button id=go>Start listening</button><button id=st style=background:#999>Stop</button></div>
 <p id=i>Loading&hellip;</p><pre id=o></pre><p><a href='/probe'>Probe</a> &middot; <a href='/'>&larr; Back</a></p>
 <script>
-var $=x=>document.getElementById(x),T;
-function load(){fetch('/sniff.txt').then(r=>r.text()).then(x=>{var l=x.trim().split('\n'),h=l.shift().slice(1).split(';');
-$('i').textContent=(h[0]=='1'?'Listening, '+h[3]+' s left: ':'Not listening: ')+h[1]+' bytes'+(+h[2]?' at '+h[2]+' baud':'')+' (room for '+h[4]+').';
-$('o').textContent=l.length?'ms;hex;text;errors\n'+l.join('\n'):'(nothing received)';clearTimeout(T);T=setTimeout(load,h[0]=='1'?2e3:3e4)}).catch(()=>{clearTimeout(T);T=setTimeout(load,5e3)})}
+var $=x=>document.getElementById(x),T,S=[],busy=0;
+/* kept in this browser (localStorage 'sniff'): g = run, n = bursts taken, l = their lines "seq;ms;hex;text;errors" */
+var SK='sniff',Q=(()=>{try{return JSON.parse(localStorage.getItem(SK))}catch(e){}})()||{g:'0',n:0,l:[]},keep=()=>{try{localStorage.setItem(SK,JSON.stringify(Q))}catch(e){$('i').textContent='Not kept in this browser: '+e.message}};
+function show(){var h=S;$('i').textContent=(h[4]=='1'?'Listening, '+h[7]+' s left: '+h[5]+' bytes'+(+h[6]?' at '+h[6]+' baud':'')+(+h[8]?', '+h[8]+' lost (the page was too slow)':'')+'. ':h[4]=='0'&&+h[5]?'Not listening. Last run: '+h[5]+' bytes'+(+h[8]?', '+h[8]+' lost':'')+'. ':'Not listening. ')+(Q.l.length?'Kept in this browser: '+Q.l.length+' bursts'+(Q.d?'.':' (not complete).'):'Nothing kept in this browser.');
+$('o').textContent=Q.l.length?'ms;hex;text;errors\n'+Q.l.map(y=>y.slice(y.indexOf(';')+1)).join('\n'):'(nothing received)'}
+/* asks for the bursts from Q.n on (which frees those before in the module); another run: start again */
+async function load(){if(busy)return;busy=1;try{for(var i=0;i<20;i++){var l=(await(await fetch('/sniff.txt?from='+(S[0]&&S[0]==Q.g?Q.n:0),{signal:AbortSignal.timeout(8e3)})).text()).trim().split('\n');
+S=l.shift().slice(1).split(';');if(S[0]=='0')break;if(S[0]!=Q.g)Q={g:S[0],n:0,l:[]}
+l.filter(y=>y.includes(';')).forEach(y=>{var k=+y.split(';')[0];if(k>=Q.n){Q.l.push(y);Q.n=k+1}});if(+S[1]>Q.n)Q.n=+S[1];
+Q.d=S[3]=='1'&&Q.n>=+S[2];keep();if(Q.n>=+S[2])break}show()}catch(e){$('i').textContent='Load failed: '+e.message}busy=0;clearTimeout(T);T=setTimeout(load,S[4]=='1'?500:S[0]!='0'&&!Q.d?1500:3e4)}
 function post(u,h){fetch(u,{method:'POST',headers:h}).then(r=>r.text()).then(t=>{$('i').textContent=t;setTimeout(load,1e3)})}
-$('go').onclick=()=>post('/sniff-start',{'X-Baud':$('b').value,'X-Seconds':String(Math.round($('d').value*60))});$('st').onclick=()=>post('/sniff-stop',{});load()
+$('go').onclick=()=>{if(Q.l.length&&!confirm('Start listening? The '+Q.l.length+' bursts kept in this browser are replaced.'))return;Q={g:'0',n:0,l:[]};keep();show();post('/sniff-start',{'X-Baud':$('b').value,'X-Seconds':String(Math.round($('d').value*60))})};$('st').onclick=()=>post('/sniff-stop',{});show();load()
 </script>

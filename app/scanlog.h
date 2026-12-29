@@ -3,11 +3,11 @@
 #include <stdint.h>
 
 /* The answers of a discovery go to the browser (datapoints page, kept there in
-   localStorage), not to flash: here only a small buffer in RAM. Every answer
-   has a number (seq, from 0 per discovery); the page asks for the ones from
-   seq on, which also frees all before it. With the buffer full the discovery
-   waits (stove_link.c). gen tells one discovery from the next. */
-#define SB_N 32
+   localStorage), not to flash: here they wait in the page buffer (pagebuf.h,
+   shared with probe and listen mode). Every answer has a number (seq, from 0
+   per discovery); the page asks for the ones from seq on, which also frees all
+   before it. With the buffer full the discovery waits (stove_link.c). gen tells
+   one discovery from the next; 0 while the buffer holds a probe or listening. */
 typedef struct { uint32_t key; char val[12]; } scanent_t;
 
 void     scanlog_begin(void);              /* a discovery starts: buffer empty, new gen */

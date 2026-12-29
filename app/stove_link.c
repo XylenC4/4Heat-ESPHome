@@ -7,6 +7,7 @@
 #include "probe.h"
 #include "textlog.h"
 #include "scanlog.h"
+#include "pagebuf.h"
 #include "dpname.h"
 #include "portal.h"
 
@@ -34,7 +35,7 @@
 #define T_PAUSE    120000u     /* no page for so long: pause the discovery, normal work */
 
 /* ---------------- discovery ranges ---------------- */
-typedef struct { char q; uint16_t from, to; } range_t;   /* query letter, ids inclusive; keep in ascending key order (B < J, then id) */
+/* range_t: stove_link.h; keep in ascending key order (B < J, then id) */
 #if !defined(STOVE_SIM) || defined(SIM_FULL_RANGES)   /* tests may use the real ranges */
 static const range_t k_ranges[] = {
 	{ 'A', 20000, 21999 },     /* read/write parameters  -> B */
@@ -55,6 +56,27 @@ static const range_t k_ranges[] = {
 };
 #endif
 #define NRANGES (sizeof(k_ranges) / sizeof(k_ranges[0]))
+
+/* what a discovery asks, in the letters of the answers as the page shows them
+   (B, J; D F H S U = the answers to C E G R T): "B20000-20197 J30000-30255 D10000".
+   Every range lies within k_ranges. A list per known device; the one of the
+   connected device is used unless the page sends its own. */
+#if !defined(STOVE_SIM) || defined(SIM_FULL_RANGES)
+static const char k_pre_clima600[] =   /* every J range repeats J30000-J30255; B answers in 20001-20197;
+	                                          G<id> comes back as H10102 whatever the ID: only G10102 matches */
+	"B20000-20197 J30000-30255 D10000 F10000 H10102";
+static const char k_pre_stove[] =      /* the IDs named in the stove table (dpinfo.c), both letters below 30000 */
+	"B20005-20006 B20118-20119 B20180-20182 B20199 B20205-20206 B20225 B20230 B20364 B20379 B20493 B20575 B20614 B20801 B21700 "
+	"J20005-20006 J20118-20119 J20180-20182 J20199 J20205-20206 J20225 J20230 J20364 J20379 J20493 J20575 J20614 J20801 J21700 "
+	"J30001-30012 J30017-30020 J30025-30026 J30033 J30040-30044 J30059 J30084 J30138 J40016 J50006-50010 J50030-50033 J50138 "
+	"D10000 F10000 H10000 S10000 U10000";
+#else
+static const char k_pre_clima600[] = "B20180-20184 J30000-30019 D10000 F10000";
+static const char k_pre_stove[] = "B20180-20182 J30001-30012 D10000";
+#endif
+#define RG_MAX 48
+static range_t s_rg[RG_MAX];   /* the discovery running or last run */
+static uint8_t s_nrg, s_rg_own;  /* s_rg_own: the page's list waits for the next discovery */
 
 /* ---------------- state ---------------- */
 uint8_t  g_link_state = LINK_WAIT;
@@ -105,6 +127,12 @@ static uint32_t s_stall_poll;
 /* watching */
 /* polling */
 static uint16_t s_poll_i, s_answered, s_mismatch;
+/* update intervals (dpname_iv): a datapoint is asked when it has no value, has
+   no interval, or its interval has passed since its last answer. A round asks
+   only those; presence is judged by the ones that had a value. */
+static uint32_t s_answer_at[DP_MAX];
+static uint16_t s_asked, s_vasked, s_vanswered;
+static uint8_t  s_was_valid, s_silent;
 static uint8_t  s_was_absent;
 static uint32_t s_absent_since;
 
@@ -283,6 +311,7 @@ static uint8_t  s_sim_n, s_sim_off, s_sim_all, s_sim_noident = 1, s_sim_clima;
 static uint32_t s_sim_writes;      /* B/J frames received (writes) */
 static uint32_t s_sim_badq;        /* queries with a non-zero value (must stay 0) */
 static uint32_t s_sim_lastw;       /* id of the last write */
+static uint16_t s_sim_qn[SIM_MAX]; /* queries per listed datapoint */
 static char     s_sim_ident[12];
 static uint8_t  s_sim_out[20];
 static uint8_t  s_sim_pending;
@@ -322,6 +351,7 @@ static void tx_frame(const char *f)
 		return;
 	}
 	for (k = 6; k < 18; k++) if (f[k] != '0') { s_sim_badq++; break; }
+	for (i = 0; i < s_sim_n; i++) if (s_sim_key[i] == DP_KEY(f[0] + 1, id)) s_sim_qn[i]++;
 	if (s_sim_off) return;
 	s_sim_out[0] = 0x08; s_sim_out[19] = 0x0D;
 	memcpy(s_sim_out + 1, f, 18);
@@ -333,6 +363,7 @@ static void tx_frame(const char *f)
 		memcpy(s_sim_out + 3, "0102000000000000", 16);
 	} else if (s_sim_all) {
 		memcpy(s_sim_out + 7, "000000000042", 12);
+		if (s_sim_all == 2) memcpy(s_sim_out + 14, f + 1, 5);   /* ALLID: the ID as the value, no two alike */
 	} else {
 		for (i = 0; i < s_sim_n; i++)
 			if (s_sim_key[i] == DP_KEY(f[0] + 1, id)) break;
@@ -357,9 +388,15 @@ int stove_sim_config(const char *b, int len)
 	if (len >= 6 && !memcmp(b, "WRITES", 6)) return (int)s_sim_writes;
 	if (len >= 5 && !memcmp(b, "LASTW", 5))  return (int)s_sim_lastw;
 	if (len >= 4 && !memcmp(b, "BADQ", 4))   return (int)s_sim_badq;
+	if (len >= 2 && !memcmp(b, "QN", 2)) {               /* "QN<n>": queries of listed datapoint n */
+		i = len > 2 ? b[2] - '0' : 0; n = i >= 0 && i < s_sim_n ? s_sim_qn[i] : -1;
+		if (len > 3 && b[3] == '!') s_sim_qn[i] = 0;
+		return n;
+	}
 	if (len >= 4 && !memcmp(b, "RAW ", 4)) { sim_queue_rx((const uint8_t *)b + 4, len - 4); return 0; }   /* bytes as if the board sent them */
 	if (len >= 3 && !memcmp(b, "OFF", 3)) { s_sim_off = 1; return 0; }
 	if (len >= 2 && !memcmp(b, "ON", 2))  { s_sim_off = 0; return 0; }
+	if (len >= 5 && !memcmp(b, "ALLID", 5)) { s_sim_all = 2; s_sim_off = 0; return 0; }
 	if (len >= 3 && !memcmp(b, "ALL", 3)) { s_sim_all = 1; s_sim_off = 0; return 0; }
 	if (len >= 8 && !memcmp(b, "CLIMA600", 8)) { s_sim_clima = 1; return 0; }   /* answers C and G like one */
 	if (len >= 7 && !memcmp(b, "IDENT -", 7)) { s_sim_noident = 1; return 0; }
@@ -381,6 +418,7 @@ int stove_sim_config(const char *b, int len)
 		}
 	}
 	s_sim_n = (uint8_t)n;
+	memset(s_sim_qn, 0, sizeof(s_sim_qn));
 	return n;
 }
 #endif
@@ -553,28 +591,131 @@ static void go_ident(void)
 	send_query('C', 10000, T_IDENT_WAIT);
 }
 
+/* "B20000-20197 J30000 ..." -> ranges sorted by key (B < D < ... < J < S < U, then id),
+   overlaps joined. o 0: only checks (nothing written). >0 count, -1 unreadable,
+   -2 outside k_ranges, -3 more than RG_MAX */
+int stove_link_ranges_parse(const char *t, int n, range_t *o)
+{
+	int k = 0, i, j, c = 0;
+	range_t r;
+	while (k < n) {
+		uint32_t a = 0, b;
+		char L = t[k];
+		if (L == ' ' || L == ',' || L == ';') { k++; continue; }
+		if (L >= 'a' && L <= 'z') L = (char)(L - 32);
+		if (!L || !strchr("BDFHJSU", L)) return -1;
+		for (k++, i = 0; k < n && t[k] >= '0' && t[k] <= '9' && i < 6; k++, i++) a = a * 10u + (uint32_t)(t[k] - '0');
+		if (!i) return -1;
+		b = a;
+		if (k < n && (t[k] == '-' || t[k] == '.')) {
+			while (k < n && (t[k] == '-' || t[k] == '.')) k++;
+			if (k < n && (t[k] == L || t[k] == L + 32)) k++;          /* "B20000-B20197" */
+			for (b = 0, i = 0; k < n && t[k] >= '0' && t[k] <= '9' && i < 6; k++, i++) b = b * 10u + (uint32_t)(t[k] - '0');
+			if (!i) return -1;
+		}
+		if ((k < n && !strchr(" ,;", t[k])) || b < a) return -1;
+		r.q = (char)(L - 1); r.from = (uint16_t)a; r.to = (uint16_t)b;
+		for (i = 0; i < (int)NRANGES; i++)
+			if (k_ranges[i].q == r.q && a >= k_ranges[i].from && b <= k_ranges[i].to) break;
+		if (i == (int)NRANGES) return -2;
+		if (!o) { if (++c > RG_MAX) return -3; continue; }
+		/* sorted insert, then join neighbours of the same letter */
+		for (i = 0; i < c && (o[i].q < r.q || (o[i].q == r.q && o[i].from <= r.from)); i++) ;
+		if (i > 0 && o[i-1].q == r.q && o[i-1].to + 1u >= r.from) { if (r.to > o[i-1].to) o[i-1].to = r.to; i--; }
+		else {
+			if (c >= RG_MAX) return -3;
+			for (j = c; j > i; j--) o[j] = o[j-1];
+			o[i] = r; c++;
+		}
+		while (i + 1 < c && o[i+1].q == o[i].q && o[i].to + 1u >= o[i+1].from) {
+			if (o[i+1].to > o[i].to) o[i].to = o[i+1].to;
+			for (j = i + 1; j + 1 < c; j++) o[j] = o[j+1];
+			c--;
+		}
+	}
+	return c ? c : -1;
+}
+
+static int num_text(char *b, uint32_t v) { char t[6]; int n = 0, k = 0; do t[n++] = (char)('0' + v % 10u); while ((v /= 10u) && n < 6); while (n) b[k++] = t[--n]; return k; }
+/* a list as text, in the page's letters */
+int stove_link_ranges_text(char *b, int max, const range_t *r, int nr)
+{
+	int n = 0, i;
+	for (i = 0; i < nr && n < max - 14; i++) {
+		if (i) b[n++] = ' ';
+		b[n++] = (char)(r[i].q + 1);
+		n += num_text(b + n, r[i].from);
+		if (r[i].to != r[i].from) { b[n++] = '-'; n += num_text(b + n, r[i].to); }
+	}
+	return n;
+}
+
+/* 0 Clima600, 1 stoves, 2 everything (0: build it from stove_link_all_ranges) */
+const char *stove_link_preset(int which) { return which == 0 ? k_pre_clima600 : which == 1 ? k_pre_stove : 0; }
+int stove_link_preset_default(void) { return stove_link_board() == BOARD_CLIMA600 ? 0 : 2; }
+const range_t *stove_link_all_ranges(int *n) { *n = (int)NRANGES; return k_ranges; }
+const range_t *stove_link_disc_ranges(int *n) { *n = s_nrg; return s_rg; }
+
+/* the page's own list for the next discovery, then rediscover: the number of
+   IDs, or <0 as _parse (then nothing changes) */
+int stove_link_rescan_ranges(const char *t, int n)
+{
+	int k = stove_link_ranges_parse(t, n, 0), i, ids = 0;
+	if (k < 0) return k;
+	k = stove_link_ranges_parse(t, n, s_rg);
+	s_nrg = (uint8_t)k; s_rg_own = 1;
+	for (i = 0; i < k; i++) ids += s_rg[i].to - s_rg[i].from + 1;
+	stove_link_rescan();
+	return ids;
+}
+
+static void load_ranges(void)
+{
+	int k, i;
+	const char *p;
+	if (s_rg_own) { s_rg_own = 0; return; }
+	p = stove_link_preset(stove_link_preset_default());
+	if (p && (k = stove_link_ranges_parse(p, (int)strlen(p), s_rg)) > 0) { s_nrg = (uint8_t)k; return; }
+	for (i = 0; i < (int)NRANGES; i++) s_rg[i] = k_ranges[i];
+	s_nrg = (uint8_t)NRANGES;
+}
+
 static void go_scan(void)
 {
 	uint16_t i;
 	g_link_state = LINK_SCAN;
+	load_ranges();
 	g_disc_total = 0;
-	for (i = 0; i < NRANGES; i++) g_disc_total += (uint16_t)(k_ranges[i].to - k_ranges[i].from + 1);
+	for (i = 0; i < s_nrg; i++) g_disc_total += (uint16_t)(s_rg[i].to - s_rg[i].from + 1);
 	g_disc_done = 0; g_disc_hits = 0; g_disc_truncated = 0;
-	s_rng = 0; s_id = k_ranges[0].from;
+	s_rng = 0; s_id = s_rg[0].from;
 	s_force_scan = 0; s_brk = 0; s_paused = 0; s_stalled = 0;
 	scanlog_begin();
 	textlog_begin();
 	if (!stove_link_known_board()) stove_select_auto();   /* another board: the page chooses again */
 	mb_log("stove: discovering datapoints");
-	send_query(k_ranges[0].q, s_id, T_SCAN_WAIT);
+	send_query(s_rg[0].q, s_id, T_SCAN_WAIT);
 }
 
+static int due(int i)
+{
+	uint32_t iv;
+	if (!g_dp[i].valid) return 1;
+	iv = dpname_iv(g_dp[i].key);
+	return !iv || (int32_t)(s_now - s_answer_at[i]) >= (int32_t)(iv * 1000u);
+}
+static uint16_t next_due(uint16_t i) { while (i < g_dp_count && !due(i)) i++; return i; }
+
+static void poll_query(void);
+static void poll_round_end(void);
 static void go_poll(void)
 {
 	g_link_state = LINK_POLL;
-	s_poll_i = 0; s_answered = 0;
-	if (g_dp_count) send_query((char)(DP_LETTER(g_dp[0].key) - 1), DP_ID(g_dp[0].key), T_POLL_WAIT);
-	else go_wait(T_RETRY);
+	s_answered = 0; s_asked = 0; s_vasked = 0; s_vanswered = 0;
+	if (!g_dp_count) { go_wait(T_RETRY); return; }
+	s_poll_i = next_due(0);
+	if (s_poll_i < g_dp_count) poll_query();
+	else poll_round_end();                         /* nothing due */
 }
 
 
@@ -607,12 +748,18 @@ static void take_answer(void)
 {
 	uint32_t key = DP_KEY(s_q_letter + 1, s_q_id);
 	int32_t v;
+	int i;
 	if (!s_got || !stove_decode(key, s_r_val, &v)) return;
-	stove_set_value(stove_find(key), 1, v);
+	i = stove_find(key);
+	stove_set_value(i, 1, v);
+	if (i >= 0) s_answer_at[i] = s_now;
 }
 
 static void poll_query(void)
 {
+	s_asked++;
+	s_was_valid = g_dp[s_poll_i].valid;
+	if (s_was_valid) s_vasked++;
 	send_query((char)(DP_LETTER(g_dp[s_poll_i].key) - 1), DP_ID(g_dp[s_poll_i].key), T_POLL_WAIT);
 }
 
@@ -621,7 +768,7 @@ static void poll_query(void)
    for T_PAUSE the discovery pauses and the link works as without it. */
 static void scan_next(void)
 {
-	if (scanlog_room()) { s_stalled = 0; send_query(k_ranges[s_rng].q, s_id, T_SCAN_WAIT); return; }
+	if (scanlog_room()) { s_stalled = 0; send_query(s_rg[s_rng].q, s_id, T_SCAN_WAIT); return; }
 	if ((int32_t)(s_now - scanlog_asked_at()) >= (int32_t)T_PAUSE && (int32_t)(s_now - s_stall_poll) >= 0) {
 		s_paused = 1; s_stalled = 0;
 		mb_log("stove: discovery paused, waiting for the page");
@@ -630,9 +777,8 @@ static void scan_next(void)
 	}
 	if (g_dp_count && stove_link_known_board() && (int32_t)(s_now - s_stall_poll) >= 0) {
 		s_stall_poll = s_now + T_STALL_POLL;
-		s_stalled = 0; s_brk = 1; s_poll_i = 0;
-		poll_query();
-		return;
+		s_poll_i = next_due(0);
+		if (s_poll_i < g_dp_count) { s_stalled = 0; s_brk = 1; poll_query(); return; }
 	}
 	s_stalled = 1; s_got = 0; s_wait = 1; s_deadline = s_now + 200u;   /* look again */
 }
@@ -645,7 +791,7 @@ static void scan_step(void)
 	if (s_stalled) { scan_next(); return; }
 	if (s_brk) {
 		take_answer();
-		if (++s_poll_i < g_dp_count) { poll_query(); return; }
+		if ((s_poll_i = next_due((uint16_t)(s_poll_i + 1))) < g_dp_count) { poll_query(); return; }
 		s_brk = 0;
 		scan_next();
 		return;
@@ -657,8 +803,8 @@ static void scan_step(void)
 		g_disc_hits++;
 	}
 	g_disc_done++;
-	if (++s_id > k_ranges[s_rng].to) {
-		if (++s_rng >= NRANGES) {
+	if (++s_id > s_rg[s_rng].to) {
+		if (++s_rng >= s_nrg) {
 			g_link_present = g_disc_hits > 0;
 			if (!g_disc_hits) {                    /* nobody answered: keep what we have */
 				mb_log("stove: no answer, keeping stored set");
@@ -671,10 +817,11 @@ static void scan_step(void)
 			if (g_dp_count) go_poll(); else go_wait(T_ROUND_GAP);
 			return;
 		}
-		s_id = k_ranges[s_rng].from;
+		s_id = s_rg[s_rng].from;
 	}
-	if (g_disc_done % SCAN_CHUNK == 0 && g_disc_hits && g_dp_count && stove_link_known_board()) {
-		s_brk = 1; s_poll_i = 0;
+	if (g_disc_done % SCAN_CHUNK == 0 && g_disc_hits && g_dp_count && stove_link_known_board() &&
+	    (s_poll_i = next_due(0)) < g_dp_count) {
+		s_brk = 1;
 		poll_query();
 		return;
 	}
@@ -684,8 +831,24 @@ static void scan_step(void)
 
 static void poll_round_end(void)
 {
-	uint16_t i;
-	if (s_answered == 0) {                         /* stove unplugged -- or another board */
+	uint16_t i, n, a;
+	/* a full round counts all, else only those that had a value: one without
+	   any may never answer */
+	n = s_asked == g_dp_count ? s_asked : s_vasked;
+	a = s_asked == g_dp_count ? s_answered : s_vanswered;
+	if (!n) { n = s_asked; a = s_answered; }
+	if (!n) {                                      /* nothing was due */
+		if ((int32_t)(s_now - s_reident_at) >= 0) { go_ident(); return; }
+		go_wait(T_ROUND_GAP);
+		return;
+	}
+	if (a == 0 && n < 3 && ++s_silent < 2) {       /* one or two missed answers: ask again */
+		go_wait(T_ROUND_GAP);
+		return;
+	}
+	if (a) s_silent = 0;
+	if (a == 0) {                                  /* stove unplugged -- or another board */
+		s_silent = 0;
 		if (!s_was_absent) {
 			for (i = 0; i < g_dp_count; i++) stove_set_value(i, 0, 0);
 			s_absent_since = s_now;
@@ -706,7 +869,7 @@ static void poll_round_end(void)
 		go_ident();
 		return;
 	}
-	if ((uint32_t)s_answered * 2u < g_dp_count) {
+	if ((uint32_t)a * 2u < n) {
 		if (++s_mismatch >= MISMATCH_ROUNDS) {
 			mb_log("stove: stored set no longer answers, rediscovering");
 			s_force_scan = 1;
@@ -722,9 +885,10 @@ static void poll_step(void)
 {
 	if (s_got) {
 		s_answered++;
+		if (s_was_valid) s_vanswered++;
 		take_answer();
 	}
-	if (++s_poll_i >= g_dp_count) { poll_round_end(); return; }
+	if ((s_poll_i = next_due((uint16_t)(s_poll_i + 1))) >= g_dp_count) { poll_round_end(); return; }
 	poll_query();
 }
 
@@ -779,13 +943,39 @@ static void probe_send(void)
 	send_query(g_probe_letters[s_pl], s_pid, T_SCAN_WAIT);
 }
 
+/* the next ID, or wait: the page buffer is full. Waiting, the set is polled
+   every T_STALL_POLL; with no page for T_PAUSE the probe stops. */
+static void probe_next(void)
+{
+	if (probe_room()) { s_stalled = 0; probe_send(); return; }
+	if ((int32_t)(s_now - pagebuf_asked_at()) >= (int32_t)T_PAUSE) {
+		s_stalled = 0;
+		g_probe_on = 0;
+		mb_log("probe: stopped, no page");
+		go_poll();
+		return;
+	}
+	if (g_dp_count && (int32_t)(s_now - s_stall_poll) >= 0) {
+		s_stall_poll = s_now + T_STALL_POLL;
+		s_poll_i = next_due(0);
+		if (s_poll_i < g_dp_count) { s_stalled = 0; s_brk = 1; poll_query(); return; }
+	}
+	s_stalled = 1; s_got = 0; s_pgot = 0; s_wait = 1; s_deadline = s_now + 200u;   /* look again */
+}
+
 static void probe_step(void)
 {
+	if (s_stalled) {
+		if (!g_probe_on) { s_stalled = 0; go_poll(); return; }   /* stopped (Rediscover) */
+		probe_next();
+		return;
+	}
 	if (s_brk) {                                   /* a poll round in between, as in a discovery */
 		take_answer();
-		if (++s_poll_i < g_dp_count) { poll_query(); return; }
+		if ((s_poll_i = next_due((uint16_t)(s_poll_i + 1))) < g_dp_count) { poll_query(); return; }
 		s_brk = 0;
-		probe_send();
+		if (!g_probe_on) { go_poll(); return; }
+		probe_next();
 		return;
 	}
 	if (s_pgot) probe_add(s_q_letter, s_q_id, s_praw);
@@ -801,13 +991,13 @@ static void probe_step(void)
 			return;
 		}
 	}
-	if (!g_probe_on) { probe_end(); go_poll(); return; }   /* stopped by an upload */
-	if (g_probe_done % SCAN_CHUNK == 0 && g_dp_count) {
-		s_brk = 1; s_poll_i = 0;
+	if (!g_probe_on) { go_poll(); return; }       /* stopped (Rediscover, no page) */
+	if (g_probe_done % SCAN_CHUNK == 0 && (s_poll_i = next_due(0)) < g_dp_count) {
+		s_brk = 1;
 		poll_query();
 		return;
 	}
-	probe_send();
+	probe_next();
 }
 
 /* ---------------- listen mode (/sniff) ---------------- */
@@ -823,8 +1013,8 @@ static void set_baud(uint32_t b)
 int stove_link_sniff(uint32_t baud, uint32_t seconds)
 {
 	if (baud < 1200u || baud > 250000u || !seconds || seconds > 3600u) return -1;
-	if (g_link_state == LINK_SCAN || g_link_state == LINK_PROBE || g_link_state == LINK_SNIFF || s_in_write) return 0;
-	if (!sniff_begin(baud)) return 0;
+	if (g_link_state == LINK_SCAN || g_link_state == LINK_PROBE || g_link_state == LINK_SNIFF || s_in_write || s_paused) return 0;
+	sniff_begin(baud, s_now);
 	s_wait = 0; s_brk = 0;
 	g_link_state = LINK_SNIFF;
 	s_sniff_end = s_now + seconds * 1000u;
@@ -846,9 +1036,9 @@ uint32_t stove_link_sniff_left(void)        /* seconds */
 int stove_link_probe(const char *l, int n, uint32_t from, uint32_t to)
 {
 	int r;
-	if (g_link_state == LINK_SCAN || g_link_state == LINK_PROBE || s_in_write) return 0;
-	if ((r = probe_begin(l, n, from, to)) <= 0) return r;
-	s_wait = 0;
+	if (g_link_state == LINK_SCAN || g_link_state == LINK_PROBE || g_link_state == LINK_SNIFF || s_in_write || s_paused) return 0;
+	if ((r = probe_begin(l, n, from, to, s_now)) <= 0) return r;
+	s_wait = 0; s_stalled = 0;
 	s_pl = 0; s_pid = to != PROBE_PATTERN ? from : 0; s_brk = 0;
 	g_link_state = LINK_PROBE;
 	mb_log("probe: started");
@@ -859,7 +1049,9 @@ int stove_link_probe(const char *l, int n, uint32_t from, uint32_t to)
 void stove_link_rescan(void)
 {
 	s_force_scan = 1;
-	if (g_link_state != LINK_SCAN && !s_in_write) { s_wait = 0; go_ident(); }
+	if (g_link_state == LINK_PROBE) { g_probe_on = 0; return; }       /* probe_step ends it, then the discovery */
+	if (g_link_state == LINK_SNIFF) { s_sniff_end = s_now; return; }  /* the tick ends it */
+	if (!s_in_write) { s_wait = 0; go_ident(); }                       /* also a running discovery starts again */
 }
 
 void stove_link_tick(uint32_t ms)
@@ -873,6 +1065,7 @@ void stove_link_tick(uint32_t ms)
 		else rx_byte(c);
 	}
 	if (g_link_state == LINK_SNIFF) {             /* listen only: nothing is sent */
+		sniff_tick(ms);
 		if ((int32_t)(s_now - s_sniff_end) >= 0 || !g_sniff_on) {
 			sniff_end();
 			set_baud(9600u);

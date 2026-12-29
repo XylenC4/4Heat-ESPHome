@@ -12,7 +12,7 @@ Everything about the firmware, one topic per page. New here? Start with
 | [Wi-Fi](wifi.md) | setup portal, access point selection, Wi-Fi log, link and server check |
 | [Firmware update](firmware-update.md) | uploads, the two slots, going back to the previous version |
 | [Status page and LEDs](status-and-leds.md) | status page, text lists, what the LEDs mean |
-| [Home Assistant](home-assistant.md) | ESPHome API, entities, stove controls |
+| [Home Assistant](home-assistant.md) | ESPHome API, encryption, web interface switch, entities, stove controls |
 
 ## The controller
 

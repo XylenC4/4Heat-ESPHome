@@ -33,9 +33,16 @@ start-up; this code was not found in anything it answered over the serial link.
 It answers `C` the same for every ID; the discovery keeps such a repeated text
 once, see [Datapoints](datapoints.md#discovery).
 
+## Discovery
+
+A discovery on a Clima600 asks only `B20000-20197 J30000-30255 D10000 F10000
+H10102` (457 IDs, about 30 seconds instead of 19 minutes): every other `J` ID repeats one
+of `J30000`–`J30255`. See [Datapoints](datapoints.md#discovery).
+
 ## Relay outputs
 
-`J30016` holds the relay outputs as bits. They are listed as `J30016.0`–
+`J30016` holds the relay outputs as bits. It is bitwise by default (see
+[Datapoints](datapoints.md#your-own-selection-names-units-and-limits)): the bits are listed as `J30016.0`–
 `J30016.7` and are on/off sensors in Home Assistant:
 
 | Bit | Output | Meaning |

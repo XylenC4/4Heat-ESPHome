@@ -5,12 +5,15 @@
 ## Source layout
 
 ```
-app/    application (setup portal, web OTA, ESPHome API, stove serial link, flash/NVM, WINC bring-up)
-boot/   small bootloader: starts BOOT0 or BOOT1, goes back to the previous version
-tools/  SWD flashing helpers (ESP32 + MicroPython as a bit-banged SWD programmer)
+app/      application (setup portal, web OTA, ESPHome API, stove serial link, flash/NVM, WINC bring-up)
+app/www/  the web pages; tools/mkpages.py gzips them into app/pages.h at build time
+boot/     small bootloader: starts BOOT0 or BOOT1, goes back to the previous version
+tools/    build helpers (mkpages.py, mkota.py) and SWD flashing helpers (ESP32 + MicroPython)
 ```
 
-Building: see [Getting started](getting-started.md#1-build).
+Building: see [Getting started](getting-started.md#1-build). `build.sh` always
+writes to `build/`; `build/fw.elf` is what GDB needs, so rebuild the version
+that runs on the module before debugging.
 
 `build.sh` compiles the WINC driver, Monocypher and `noise.c` with
 link-time optimisation (about 3 KB smaller); the rest keeps its function

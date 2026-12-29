@@ -1,14 +1,14 @@
 #include <string.h>
 #include "scanlog.h"
+#include "pagebuf.h"
 #include "stove.h"
-#include "auth.h"
 
-typedef struct { uint16_t k; uint8_t v[6]; } pack_t;   /* letter bit | id - 20000; 12 characters of 4 bits */
-static pack_t   s_b[SB_N];
-static uint32_t s_n, s_ack, s_gen, s_at;
-static uint8_t  s_done;
+/* the discovery's answers in the page buffer (pagebuf.h): 8 bytes each,
+   letter bit | id - 20000, then 12 characters of 4 bits */
+typedef struct { uint16_t k; uint8_t v[6]; } pack_t;
 
 static const char CH[] = "0123456789- .+??";      /* other characters become '?' */
+static uint32_t s_ms;
 
 static uint8_t nib(char c)
 {
@@ -18,43 +18,36 @@ static uint8_t nib(char c)
 	return 14;
 }
 
-void scanlog_begin(void)
-{
-	uint8_t r[16];
-	auth_random(r);
-	memcpy(&s_gen, r, 4);
-	if (!s_gen) s_gen = 1;
-	s_n = s_ack = 0; s_done = 0;
-}
+static int mine(void) { return pagebuf_kind() == PB_SCAN; }
 
-int scanlog_room(void) { return s_n - s_ack < SB_N; }
+void scanlog_begin(void) { pagebuf_begin(PB_SCAN, s_ms); }
+int  scanlog_room(void) { return !mine() || pagebuf_room(sizeof(pack_t)); }
 
 void scanlog_add(uint32_t key, const char *val12)
 {
-	pack_t *e = &s_b[s_n % SB_N];
+	pack_t e;
 	uint32_t id = DP_ID(key) - 20000u;
 	int i;
-	if (!scanlog_room() || id > 0x7FFFu) return;
-	e->k = (uint16_t)(id | (DP_LETTER(key) == 'J' ? 0x8000u : 0u));
-	for (i = 0; i < 6; i++) e->v[i] = (uint8_t)(nib(val12[2*i]) << 4 | nib(val12[2*i+1]));
-	s_n++;
+	if (!mine() || id > 0x7FFFu) return;
+	e.k = (uint16_t)(id | (DP_LETTER(key) == 'J' ? 0x8000u : 0u));
+	for (i = 0; i < 6; i++) e.v[i] = (uint8_t)(nib(val12[2*i]) << 4 | nib(val12[2*i+1]));
+	pagebuf_add(&e, sizeof(e));
 }
 
-void     scanlog_end(void) { s_done = 1; }
-void     scanlog_ack(uint32_t from, uint32_t ms) { s_at = ms; if (from > s_n) from = s_n; if (from > s_ack) s_ack = from; }
-uint32_t scanlog_gen(void) { return s_gen; }
-uint32_t scanlog_first(void) { return s_ack; }
-uint32_t scanlog_next(void) { return s_n; }
-int      scanlog_done(void) { return s_done; }
-uint32_t scanlog_asked_at(void) { return s_at; }
+void     scanlog_end(void) { if (mine()) pagebuf_end(); }
+void     scanlog_ack(uint32_t from, uint32_t ms) { s_ms = ms; pagebuf_ack(PB_SCAN, from, ms); }
+uint32_t scanlog_gen(void) { return mine() ? pagebuf_gen() : 0u; }
+uint32_t scanlog_first(void) { return mine() ? pagebuf_first() : 0u; }
+uint32_t scanlog_next(void) { return mine() ? pagebuf_next() : 0u; }
+int      scanlog_done(void) { return mine() && pagebuf_done(); }
+uint32_t scanlog_asked_at(void) { return mine() ? pagebuf_asked_at() : s_ms; }
 
 int scanlog_get(uint32_t seq, scanent_t *e)
 {
-	const pack_t *p;
+	pack_t p;
 	int k;
-	if (seq < s_ack || seq >= s_n) return 0;
-	p = &s_b[seq % SB_N];
-	e->key = DP_KEY(p->k & 0x8000u ? 'J' : 'B', (p->k & 0x7FFFu) + 20000u);
-	for (k = 0; k < 6; k++) { e->val[2*k] = CH[p->v[k] >> 4]; e->val[2*k+1] = CH[p->v[k] & 15u]; }
+	if (!mine() || pagebuf_get(seq, &p, sizeof(p)) != sizeof(p)) return 0;
+	e->key = DP_KEY(p.k & 0x8000u ? 'J' : 'B', (p.k & 0x7FFFu) + 20000u);
+	for (k = 0; k < 6; k++) { e->val[2*k] = CH[p.v[k] >> 4]; e->val[2*k+1] = CH[p.v[k] & 15u]; }
 	return 1;
 }

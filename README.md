@@ -9,8 +9,8 @@ interface. Bare-metal C, no RTOS.
 
 ## What it does
 
-- **Home Assistant** through the ESPHome native API: no cloud, no MQTT broker,
-  no plugin. → [Home Assistant](docs/home-assistant.md)
+- **Home Assistant** through the ESPHome native API, with optional encryption:
+  no cloud, no MQTT broker, no plugin. → [Home Assistant](docs/home-assistant.md)
 - **Finds the controller's datapoints by itself**, names the known ones, and
   lets you name and choose the rest. → [Datapoints](docs/datapoints.md)
 - **Reads and writes settings**, and saves and restores all of them.

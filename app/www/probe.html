@@ -2,26 +2,30 @@
 th{white-space:nowrap}td.h{font-family:monospace;font-size:12px;color:#555;word-break:break-all}.f{display:flex;gap:6px}.f button{background:#999}.f .on{background:#c0392b}small{color:#777}.x td{color:#c0392b}.w{border-left:4px solid #c0392b;padding:6px 10px;background:#fdf0ee}
 .v{cursor:pointer;color:#999;padding:0 4px}.v.on{color:#c0392b}#m{position:absolute;background:#fff;border:1px solid #999;border-radius:7px;padding:8px;width:250px;box-shadow:0 3px 12px #0004}
 #m div{max-height:260px;overflow:auto}#m label{display:block;color:#222}#m label input{width:auto;margin:3px 6px 3px 0}#m .f button{padding:5px}#m p{margin:4px 0}</style>
-<h2>Probe scan</h2><p><small>For research: asks the letters below (never B or J: those write) with IDs PP000&ndash;PP009, PP = 00&ndash;99, or with every ID of a range (at most 5000), about 110 ms per ID.
-Every frame that comes back is kept in the other firmware slot; the same answer for the following IDs is one row (first&ndash;last ID, count).
-Red: not the usual answer (letter + 1 with the asked ID). <a href=/probe.txt>/probe.txt</a> as text.</small></p>
+<h2><a href=/ title="Main page"><img src=/home.svg width=22 height=22 alt="Main page" style="vertical-align:-2px;margin-right:8px"></a>Probe scan</h2><p><small>For research: asks the letters below (never B or J: those write) with IDs PP000&ndash;PP009, PP = 00&ndash;99, or with every ID of a range (at most 5000), about 110 ms per ID.
+Every frame that comes back goes to this page and is kept in this browser; the same answer for the following IDs is one row (first&ndash;last ID, count). Keep the page open while it runs: the module holds only a few answers, then the probe waits for the page, and without it for 2 minutes it stops.
+Red: not the usual answer (letter + 1 with the asked ID). <a href=/probe.txt>/probe.txt</a>: what the module still holds, as text.</small></p>
 <p class=w><b>Warning:</b> only the default letters ACEGIRT are known to just read. Other letters can <b>change settings</b> of the controller: a probe with all letters once set 15 settings to &minus;256. Before a probe with other letters, save all settings on <a href=/datapoints>Datapoints</a> (<i>Save all settings to a file</i>) and afterwards compare them with <i>Restore settings from a file</i>: it lists every setting that differs and writes only what you tick.</p>
 <p id=i>Loading&hellip;</p><div class=f><input id=l placeholder=Letters value=ACEGIRT><input id=r placeholder='IDs, e.g. 10000-10255 (empty: PP000-PP009)'><button class=on id=go>Start probe</button></div><p id=s></p>
 <table><thead><tr><th>Query<span class=v>&#9662;</span><th>IDs<span class=v>&#9662;</span><th>Count<span class=v>&#9662;</span><th>Answer<span class=v>&#9662;</span><th>Answer ID<span class=v>&#9662;</span><th>Value<span class=v>&#9662;</span><th>Hex<span class=v>&#9662;</span><th>Kind<span class=v>&#9662;</span></thead><tbody id=t></tbody></table>
 <p><a href='/sniff'>Listen</a> &middot; <a href='/datapoints'>Datapoints</a> &middot; <a href='/'>&larr; Back</a></p><div id=m hidden></div>
 <script>
-var $=x=>document.getElementById(x),R=[],S=[],X={},N=0,busy=0,lt=0;
+var $=x=>document.getElementById(x),R=[],S=[],X={},busy=0,lt=0,gone=0;
+/* kept in this browser (localStorage 'probe'): g = probe run, n = entries taken, l = their lines */
+var PK='probe',Q=(()=>{try{return JSON.parse(localStorage.getItem(PK))}catch(e){}})()||{g:'0',n:0,l:[]},keep=()=>{try{localStorage.setItem(PK,JSON.stringify(Q))}catch(e){$('s').textContent='Not kept in this browser: '+e.message}};
 function cv(r,c){return r[c]}
 function parse(l){var p=l.split(';'),q=p[1],a=p[5]||'',f=p[2],e=p[3],u=a[0]==String.fromCharCode(q.charCodeAt(0)+1)&&a.slice(1,6)==e;
 return [q+f,f==e?f:f+'\u2013'+e,p[4],a[0]||'',a.slice(1,6),a.slice(6),p[6]||'',u?'usual':'other',+p[0]]}
 function pass(r,w){for(var c in X)if(c!=w){var x=(r[c]||'').toLowerCase();if(!x.includes(X[c].q)||X[c].s.has(r[c])!=X[c].i)return 0}return 1}
 function tr(r){var o=document.createElement('tr');r.slice(0,8).forEach((v,c)=>{var d=o.insertCell();d.textContent=v;if(c==6)d.className='h'});if(r[7]!='usual')o.className='x';return o}
 function draw(){var b=$('t'),f=document.createDocumentFragment(),n=0;R.forEach(r=>{if(pass(r,-1)){f.append(tr(r));n++}});b.replaceChildren(f);info(n)}
-function info(n){if(n==null)n=$('t').rows.length;$('i').textContent=(S[0]=='1'?'Running: '+S[1]+' of '+S[2]+' IDs asked, letters '+S[5]+(S[6]?', IDs '+S[6]:'')+'. ':'Not running'+(S[2]>0?' ('+S[1]+' of '+S[2]+' asked, letters '+S[5]+(S[6]?', IDs '+S[6]:'')+')':'')+'. ')+(N<S[3]?'Loading\u2026 ':'')+n+' of '+R.length+' rows shown.'}
-async function load(){if(busy)return;busy=1;try{for(;;){var from=Math.max(0,Math.min(N,(S[3]||0)-(S[0]=='1'?1:0))),x=await(await fetch('/probe.txt?from='+from,{signal:AbortSignal.timeout(8e3)})).text(),l=x.trim().split('\n');
-S=l.shift().slice(1).split(';');if(!$('r').value&&S[6]&&!lt)$('r').value=S[6];if(+S[3]<R.length){R=[];N=0;continue}
-var add=l.filter(y=>y.includes(';')).map(parse);add.forEach(r=>{R[r[8]]=r});N=Math.max(N,from+add.length);if(+S[3]<N)N=+S[3];
-draw();if(N>=+S[3])break}}catch(e){$('s').textContent='Load failed: '+e.message}busy=0;clearTimeout(lt);lt=setTimeout(load,S[0]=='1'?5e3:6e4)}
+function info(n){if(n==null)n=$('t').rows.length;var a=S[6]>0?S[5]+' of '+S[6]+' IDs asked, letters '+S[7]+(S[8]?', IDs '+S[8]:''):'';$('i').textContent=(S[4]=='1'?'Running: '+a+'. ':'Not running'+(a?' ('+a+')':'')+'. ')+(Q.l.length?'Kept in this browser: '+Q.l.length+' rows'+(Q.d?'':' (not complete)')+', '+n+' shown.':'Nothing kept in this browser.')+(gone?' '+gone+' answers went to another browser and are missing here.':'')}
+/* asks for the entries from Q.n on (which frees those before in the module); another run: start again */
+async function load(){if(busy)return;busy=1;try{for(var i=0;i<20;i++){var x=await(await fetch('/probe.txt?from='+(S[0]&&S[0]==Q.g?Q.n:0),{signal:AbortSignal.timeout(8e3)})).text(),l=x.trim().split('\n');
+S=l.shift().slice(1).split(';');if(!$('r').value&&S[8]&&!lt)$('r').value=S[8];if(S[0]=='0')break;
+if(S[0]!=Q.g){Q={g:S[0],n:0,l:[]};R=[];gone=0}
+l.filter(y=>y.includes(';')).forEach(y=>{var r=parse(y);if(r[8]>=Q.n){Q.l.push(y);R[r[8]]=r;Q.n=r[8]+1}});if(+S[1]>Q.n){gone+=S[1]-Q.n;Q.n=+S[1]}
+Q.d=S[3]=='1'&&Q.n>=+S[2];keep();if(Q.n>=+S[2])break}draw()}catch(e){$('s').textContent='Load failed: '+e.message}busy=0;clearTimeout(lt);lt=setTimeout(load,S[4]=='1'||S[0]!='0'&&!Q.d?1500:3e4)}
 function mark(){document.querySelectorAll('.v').forEach((e,c)=>e.classList.toggle('on',c in X))}
 function menu(c,h){var m=$('m'),x=X[c]||{q:'',s:new Set(),i:0},E=(t,p,k)=>{var e=document.createElement(t);if(k)e.textContent=k;p.append(e);return e},t,b,l,
 up=()=>{if(x.q||x.i||x.s.size)X[c]=x;else delete X[c];mark();draw()},
@@ -32,7 +36,7 @@ m.replaceChildren();t=E('input',m);t.placeholder='Contains';t.value=x.q;t.oninpu
 var g=h.getBoundingClientRect();m.style.left=Math.min(g.left+scrollX,innerWidth-280)+'px';m.style.top=(g.bottom+scrollY)+'px';m.hidden=0;t.focus()}
 document.querySelectorAll('.v').forEach((e,c)=>e.onclick=v=>{v.stopPropagation();if(!$('m').hidden&&$('m').c==c)return $('m').hidden=1;$('m').c=c;menu(c,e)});
 document.onclick=e=>{if(!$('m').contains(e.target))$('m').hidden=1};
-$('go').onclick=async()=>{var u=[...new Set($('l').value.toUpperCase().replace(/[^A-Z]/g,''))].filter(c=>!'ACEGIRT'.includes(c)).join('');if(u&&!confirm('The letters '+u+' are not known to only read: they can change settings of the controller.\n\nSave all settings first (Datapoints: Save all settings to a file) and compare them afterwards (Restore settings from a file).\n\nStart anyway?'))return;if(S[0]=='1'&&!confirm('A probe is running. Start a new one? The answers so far are erased.'))return;if(S[0]!='1'&&+S[3]&&!confirm('Start a new probe? The '+S[3]+' rows shown are erased.'))return;
-try{var r=await fetch('/probe-start',{method:'POST',headers:{'X-Letters':$('l').value.toUpperCase().replace(/[^A-Z]/g,''),...($('r').value.trim()?{'X-Range':$('r').value.replace(/[^0-9-]/g,'')}:{})}});$('s').textContent=await r.text();if(r.ok){R=[];N=0;S=[];draw();setTimeout(load,1500)}}catch(e){$('s').textContent='Failed: '+e.message}};
-load()
+$('go').onclick=async()=>{var u=[...new Set($('l').value.toUpperCase().replace(/[^A-Z]/g,''))].filter(c=>!'ACEGIRT'.includes(c)).join('');if(u&&!confirm('The letters '+u+' are not known to only read: they can change settings of the controller.\n\nSave all settings first (Datapoints: Save all settings to a file) and compare them afterwards (Restore settings from a file).\n\nStart anyway?'))return;if(S[4]=='1'&&!confirm('A probe is running. Start a new one? Its answers so far stay only as far as this browser has them.'))return;if(Q.l.length&&!confirm('Start a new probe? The '+Q.l.length+' rows kept in this browser are replaced.'))return;
+try{var r=await fetch('/probe-start',{method:'POST',headers:{'X-Letters':$('l').value.toUpperCase().replace(/[^A-Z]/g,''),...($('r').value.trim()?{'X-Range':$('r').value.replace(/[^0-9-]/g,'')}:{})}});$('s').textContent=await r.text();if(r.ok){Q={g:'0',n:0,l:[]};keep();R=[];S=[];gone=0;draw();setTimeout(load,1500)}}catch(e){$('s').textContent='Failed: '+e.message}};
+Q.l.forEach(y=>{var r=parse(y);R[r[8]]=r});draw();load()
 </script>

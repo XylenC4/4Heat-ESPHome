@@ -3,8 +3,9 @@
 [Wiki home](README.md)
 
 Every page, list and upload of the module needs a login. The
-[Home Assistant API](home-assistant.md) does not (see
-[Known issues](known-issues.md)).
+[Home Assistant API](home-assistant.md) is protected by its own
+[encryption key](home-assistant.md#encryption) instead, once that is turned on
+(see [Known issues](known-issues.md)).
 
 ## First start
 

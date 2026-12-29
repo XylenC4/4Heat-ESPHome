@@ -13,7 +13,7 @@
 - whether the [ESPHome encryption](home-assistant.md#encryption) is on, with a
   warning box at the top while it is off, and a link to the key page; the
   [Web interface switch](home-assistant.md#web-interface-switch) in Home
-  Assistant can turn all these pages off (open for 5 min after a reset, with
+  Assistant can turn the web server off (it runs for 5 min after a reset, with
   a *Keep them on* button);
 - a *Rediscover stove datapoints* button; while a discovery waits for the
   `/datapoints` page (which keeps the list), it says so;
@@ -28,13 +28,15 @@
 | `GET /status.txt` | what the status page shows, `key=value` per line |
 | `GET /apikey.txt` | the ESPHome encryption key, or `off` |
 | `GET /page.txt` | `pw= ap= auth=`: password set, setup mode, logged in (for the login and password pages; needs no login) |
+| `GET /dp-ranges.txt` | the ID lists for a discovery: `#n` (the connected board's list), then `name;IDs` per line |
+| `GET /home.svg` | the home icon in the page titles (back to the main page): stored once, gzip-compressed, kept by the browser for a day; needs no login |
 | `GET /stove.txt` | link state (incl. confirmed/failed writes and `ha=` connected API clients), slots (see [Firmware update](firmware-update.md#which-version-runs)), every raw value |
 | `GET /datapoints.txt` | the ESPHome set with live values, then the text answers; first line: discovery state |
 | `GET /scan.txt?from=N` | the discovery's answers from number N on; frees those before N (what the `/datapoints` page collects) |
 | `GET /wifilog.txt` | the [Wi-Fi log](wifi.md#wi-fi-log) |
 | `GET /probe.txt`, `GET /sniff.txt` | [research tools](research-tools.md) |
 
-All of them except `/page.txt` need a [login](login-and-password.md) (or the password header).
+All of them except `/page.txt` and `/home.svg` need a [login](login-and-password.md) (or the password header).
 
 Every page is a fixed file in `app/www/`, gzip-compressed into the firmware at
 build time (`tools/mkpages.py`) and sent as it is; its script loads the live

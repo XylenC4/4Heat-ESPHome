@@ -72,7 +72,7 @@ also the logging switch.
 | `POST /logging?on=1` or `on=0`            | logging on (stays awake, everything on) or off (5-min window, then sleep) |
 | `GET /status`                             | target IDs, firmware state, IP, last log, time left |
 | `GET /read?addr=0&len=0x40000`            | raw read (default: the whole 256 KiB flash, ~85 s) |
-| `POST /flash?addr=0x2000` + image as body | write, verify, reset (36 KiB app: ~40 s)          |
+| `POST /flash?addr=0x2000` + image as body | write, verify, reset (100 KB firmware: ~2 min)    |
 | `GET /regs`                               | core registers; halts for the read, then resumes (stays halted if it was) |
 | `POST /halt`                              | stop the core and show its registers              |
 | `POST /resume`                            | let the core run again                            |
@@ -140,7 +140,7 @@ gdb-multiarch build/fw.elf -ex "target extended-remote :3333"
 
 ### Flashing through OpenOCD
 
-The same image `/flash` takes; ~28 s with verify:
+The same image `/flash` takes; ~28 s with verify for a 36 KiB build:
 
 ```sh
 $OO/bin/openocd -s $OO/share/openocd/scripts -f tools/openocd-4heat-dap.cfg \
