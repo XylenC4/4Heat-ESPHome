@@ -7,7 +7,7 @@
 #include "probe.h"
 #include "textlog.h"
 #include "scanlog.h"
-#include "endpoints.h"
+#include "dpname.h"
 #include "portal.h"
 
 /* ---------------- timing (ms) ---------------- */
@@ -26,17 +26,16 @@
 #define IDENT_TRIES      3
 #define MISMATCH_ROUNDS  3
 #ifndef STOVE_SIM
-#define WATCH_CHUNK     64     /* endpoints read after each poll round        */
 #define SCAN_CHUNK     256     /* ids between two poll rounds in a discovery  */
 #else
-#define WATCH_CHUNK      4
 #define SCAN_CHUNK      16
 #endif
-#define AUTO_SCANS       3     /* tries to get a missing list back            */
+#define T_STALL_POLL 15000u    /* discovery waiting for the page: poll the set this often */
+#define T_PAUSE    120000u     /* no page for so long: pause the discovery, normal work */
 
 /* ---------------- discovery ranges ---------------- */
 typedef struct { char q; uint16_t from, to; } range_t;   /* query letter, ids inclusive; keep in ascending key order (B < J, then id) */
-#ifndef STOVE_SIM
+#if !defined(STOVE_SIM) || defined(SIM_FULL_RANGES)   /* tests may use the real ranges */
 static const range_t k_ranges[] = {
 	{ 'A', 20000, 21999 },     /* read/write parameters  -> B */
 	{ 'I', 20000, 21999 },     /* read-only values        -> J (e.g. service counter 20118) */
@@ -99,12 +98,11 @@ static uint32_t s_def_id, s_def_wait;
 /* discovery */
 static uint8_t  s_rng;
 static uint16_t s_id;
-static uint32_t s_keys[DP_MAX];
 static uint8_t  s_brk;               /* poll round within a discovery */
-static uint8_t  s_auto_scans;
+static uint8_t  s_paused;          /* discovery waits for the page, link works normally */
+static uint8_t  s_stalled;         /* in LINK_SCAN, nothing asked: buffer full */
+static uint32_t s_stall_poll;
 /* watching */
-static uint16_t s_watch_i;
-static uint8_t  s_watch_n;
 /* polling */
 static uint16_t s_poll_i, s_answered, s_mismatch;
 static uint8_t  s_was_absent;
@@ -439,6 +437,7 @@ static void start_write(void)
 static uint32_t s_op_key;
 static int32_t  s_op_v, s_op_want;
 static uint8_t  s_op_put, s_op_st = 4;
+static uint8_t  s_op_pre;          /* s_wq[0] is the read before a write: no answer, no write */
 
 static void op_done(wr_t w)
 {
@@ -446,7 +445,6 @@ static void op_done(wr_t w)
 	int d = stove_find(key);
 	if (!s_got || !stove_decode(key, s_r_val, &s_op_v)) { s_op_st = 3; return; }
 	if (d >= 0) stove_set_value(d, 1, s_op_v);
-	ep_seen(key, s_op_v);
 	s_op_st = s_op_put && s_op_v != s_op_want ? 2 : 1;
 }
 
@@ -460,6 +458,7 @@ int dp_range(uint32_t key, int32_t *lo, int32_t *hi)
 {
 	const dpinfo_t *i = dpinfo_find(key);
 	*lo = -32768; *hi = 32767;                     /* what stove_decode() can show */
+	if (dpname_lim(key, lo, hi)) return 1;         /* the user's limits */
 	if (!i || (i->flags & DPF_BITS)) return 0;
 	if (i->kind == DPK_SELECT && i->nopts) { *lo = i->opts[0].code; *hi = i->opts[i->nopts - 1].code; return 1; }
 	if (!i->min && !i->max) return 0;
@@ -469,13 +468,16 @@ int dp_range(uint32_t key, int32_t *lo, int32_t *hi)
 
 static int op_start(uint32_t key, int put, int32_t v)
 {
-	if (!s_op_st || s_wq_n + 2 > WQ_MAX) return -1;
-	if (g_link_state == LINK_SCAN || !stove_link_known_board() || scanlog_find(key) < 0) return -2;
+	if (!s_op_st || s_wq_n + 3 > WQ_MAX) return -1;
+	if (g_link_state == LINK_SCAN || !stove_link_known_board() || !stove_link_in_ranges(key)) return -2;
 	if (put) {
 		int32_t lo, hi;
 		if (DP_LETTER(key) != 'B') return -3;
 		dp_range(key, &lo, &hi);
 		if (v < lo || v > hi) return -4;
+		/* the module keeps no list of what the discovery found: an ID outside
+		   the set is written only if it answers a read first */
+		if (stove_find(key) < 0) { op_queue('A', DP_ID(key), 0); s_op_pre = 1; }
 		op_queue('B', DP_ID(key), v < 0 ? (uint32_t)(v + 65536) : (uint32_t)v);   /* as the board shows it */
 	}
 	op_queue((char)(DP_LETTER(key) - 1), DP_ID(key), 0);
@@ -492,6 +494,19 @@ static void write_done(void)
 	uint8_t i;
 	if (!s_got && ++s_wr_tries < WRITE_TRIES) { tx_write(); return; }
 	if (w.l == 'A' || w.l == 'I') {
+		if (s_op_pre) {                            /* the read before a write */
+			s_op_pre = 0;
+			if (!s_got) {                          /* no such setting: drop its write and read back */
+				for (i = 1; i < s_wq_n && i < 3; ) {
+					if (s_wq[i].id == w.id && (s_wq[i].l == 'B' || s_wq[i].l == 'A')) {
+						uint8_t k; for (k = i + 1; k < s_wq_n; k++) s_wq[k-1] = s_wq[k];
+						s_wq_n--;
+					} else i++;
+				}
+				s_op_st = 3;
+			}
+			goto next;
+		}
 		op_done(w);
 		goto next;
 	}
@@ -546,10 +561,10 @@ static void go_scan(void)
 	for (i = 0; i < NRANGES; i++) g_disc_total += (uint16_t)(k_ranges[i].to - k_ranges[i].from + 1);
 	g_disc_done = 0; g_disc_hits = 0; g_disc_truncated = 0;
 	s_rng = 0; s_id = k_ranges[0].from;
-	s_force_scan = 0; s_brk = 0;
+	s_force_scan = 0; s_brk = 0; s_paused = 0; s_stalled = 0;
 	scanlog_begin();
 	textlog_begin();
-	ep_list_gone();
+	if (!stove_link_known_board()) stove_select_auto();   /* another board: the page chooses again */
 	mb_log("stove: discovering datapoints");
 	send_query(k_ranges[0].q, s_id, T_SCAN_WAIT);
 }
@@ -562,61 +577,26 @@ static void go_poll(void)
 	else go_wait(T_RETRY);
 }
 
-static uint16_t pick_keys(int keep);
-static uint8_t s_picked;            /* selection checked since boot */
 
 static void after_ident(void)
 {
 	s_reident_at = s_now + T_REIDENT;
 	s_mismatch = 0;
 	s_was_absent = 0;
-	if (!s_force_scan && g_dp_count && (s_ident == 0 || s_ident == stove_ident())) {
-		if (s_ident && !s_picked && !stove_user_set() && scanlog_count())
-			stove_adopt(s_keys, pick_keys(1), s_ident);   /* a new firmware may know other IDs */
-		s_picked = 1;
-		go_poll();
-	} else go_scan();
+	if (!s_force_scan && s_paused) { if (g_dp_count) go_poll(); else go_wait(T_ROUND_GAP); }   /* waits for the page */
+	else if (!s_force_scan && g_dp_count && (s_ident == 0 || s_ident == stove_ident())) go_poll();
+	else go_scan();
 }
-
-/* Is list entry i worth a place in Home Assistant? 0 = in the table of known
-   IDs, 1 = unknown read-only, 2 = unknown setting, 3 = no. Not offered: IDs
-   that only repeat another one. On a board that is only read also: values that
-   are 0 and never changed, and settings without a name (fewer IDs = each one is
-   read more often). keep: what is in the set already stays. */
-static int rank(uint32_t i, int keep)
+/* every answer goes to the page (scanlog.h); the choice for Home Assistant is
+   made there and comes back by stove_select() */
+int stove_link_in_ranges(uint32_t key)
 {
-	uint32_t key = scanlog_key(i), v;
-	if (dpinfo_find(key)) return 0;
-	if (ep_canon(key) != key) return 3;
-	if (stove_link_board() != BOARD_CLIMA600) return DP_LETTER(key) == 'J' ? 1 : 2;   /* not ..._readonly(): that also looks at the board before */
-	if (DP_LETTER(key) != 'J') return 3;
-	if (ep_changed(key) || (keep && stove_find(key) >= 0)) return 1;
-	{ const scanent_t e = scanlog_get(i); return ep_value(&e, &v) && v ? 1 : 3; }
-}
-
-/* Some boards answer thousands of IDs. Pick up to DP_MAX of the scan list for
-   Home Assistant, best rank first; the result stays in ascending key order. */
-static uint16_t pick_keys(int keep)
-{
-	uint32_t cnt[4] = { 0, 0, 0, 0 }, i, n = scanlog_count(), room = DP_MAX;
-	uint16_t k = 0;
-	int r;
-	for (i = 0; i < n; i++) cnt[rank(i, keep)]++;
-	g_disc_truncated = cnt[0] + cnt[1] + cnt[2] > DP_MAX;
-	for (r = 0; r < 3; r++) { if (cnt[r] > room) cnt[r] = room; room -= cnt[r]; }
-	for (i = 0; i < n; i++) {
-		r = rank(i, keep);
-		if (r < 3 && cnt[r]) { cnt[r]--; s_keys[k++] = scanlog_key(i); }
-	}
-	return k;
-}
-
-int stove_link_autoselect(void)
-{
-	if (!scanlog_count() || g_link_state == LINK_SCAN) return 0;
-	stove_select_auto();
-	stove_adopt(s_keys, pick_keys(0), stove_ident());
-	return 1;
+	uint32_t i, id = DP_ID(key);
+	char q = (char)(DP_LETTER(key) - 1);
+	if (q != 'A' && q != 'I') return 0;
+	for (i = 0; i < NRANGES; i++)
+		if (k_ranges[i].q == q && id >= k_ranges[i].from && id <= k_ranges[i].to) return 1;
+	return 0;
 }
 
 int stove_link_known_board(void) { return s_ident == 0 || s_ident == stove_ident(); }
@@ -629,7 +609,6 @@ static void take_answer(void)
 	int32_t v;
 	if (!s_got || !stove_decode(key, s_r_val, &v)) return;
 	stove_set_value(stove_find(key), 1, v);
-	ep_seen(key, v);
 }
 
 static void poll_query(void)
@@ -637,13 +616,38 @@ static void poll_query(void)
 	send_query((char)(DP_LETTER(g_dp[s_poll_i].key) - 1), DP_ID(g_dp[s_poll_i].key), T_POLL_WAIT);
 }
 
+/* the next id of the discovery, or wait: buffer full (the page has not taken
+   the answers yet). Waiting, the set is polled every T_STALL_POLL; with no page
+   for T_PAUSE the discovery pauses and the link works as without it. */
+static void scan_next(void)
+{
+	if (scanlog_room()) { s_stalled = 0; send_query(k_ranges[s_rng].q, s_id, T_SCAN_WAIT); return; }
+	if ((int32_t)(s_now - scanlog_asked_at()) >= (int32_t)T_PAUSE && (int32_t)(s_now - s_stall_poll) >= 0) {
+		s_paused = 1; s_stalled = 0;
+		mb_log("stove: discovery paused, waiting for the page");
+		if (g_dp_count && stove_link_known_board()) go_poll(); else go_wait(T_ROUND_GAP);
+		return;
+	}
+	if (g_dp_count && stove_link_known_board() && (int32_t)(s_now - s_stall_poll) >= 0) {
+		s_stall_poll = s_now + T_STALL_POLL;
+		s_stalled = 0; s_brk = 1; s_poll_i = 0;
+		poll_query();
+		return;
+	}
+	s_stalled = 1; s_got = 0; s_wait = 1; s_deadline = s_now + 200u;   /* look again */
+}
+
+/* the page took answers: a paused discovery goes on (from LINK_WAIT) */
+int stove_link_scan_paused(void) { return s_paused; }
+
 static void scan_step(void)
 {
+	if (s_stalled) { scan_next(); return; }
 	if (s_brk) {
 		take_answer();
 		if (++s_poll_i < g_dp_count) { poll_query(); return; }
 		s_brk = 0;
-		send_query(k_ranges[s_rng].q, s_id, T_SCAN_WAIT);
+		scan_next();
 		return;
 	}
 	take_answer();
@@ -662,17 +666,9 @@ static void scan_step(void)
 				return;
 			}
 			textlog_end();
-			if (!scanlog_end()) {                  /* a firmware upload took the space */
-				mb_log("stove: discovery list lost, keeping stored set");
-				go_poll();
-				return;
-			}
-			ep_list_ready();
-			s_watch_i = 0;
-			/* no identity answer this time: a read-only board stays read-only */
-			stove_adopt(s_keys, pick_keys(1), s_ident || !stove_link_readonly() ? s_ident : stove_ident());
+			scanlog_end();
 			s_was_absent = 0;
-			go_poll();
+			if (g_dp_count) go_poll(); else go_wait(T_ROUND_GAP);
 			return;
 		}
 		s_id = k_ranges[s_rng].from;
@@ -682,18 +678,9 @@ static void scan_step(void)
 		poll_query();
 		return;
 	}
-	send_query(k_ranges[s_rng].q, s_id, T_SCAN_WAIT);
+	scan_next();
 }
 
-static void watch_next(void)
-{
-	uint32_t key;
-	if (s_watch_n >= WATCH_CHUNK) { go_wait(T_ROUND_GAP); return; }
-	key = ep_next(&s_watch_i);
-	if (!key) { s_watch_i = 0; go_wait(T_ROUND_GAP); return; }    /* all read: start again next time */
-	s_watch_n++;
-	send_query((char)(DP_LETTER(key) - 1), DP_ID(key), T_SCAN_WAIT);
-}
 
 static void poll_round_end(void)
 {
@@ -728,14 +715,7 @@ static void poll_round_end(void)
 		}
 	} else s_mismatch = 0;
 	if ((int32_t)(s_now - s_reident_at) >= 0) { go_ident(); return; }
-	if (!scanlog_count() && s_auto_scans < AUTO_SCANS && !portal_ota_busy()) {
-		s_auto_scans++;
-		go_scan();                                 /* list lost by an upload */
-		return;
-	}
-	g_link_state = LINK_WATCH;
-	s_watch_n = 0;
-	watch_next();
+	go_wait(T_ROUND_GAP);
 }
 
 static void poll_step(void)
@@ -905,6 +885,12 @@ void stove_link_tick(uint32_t ms)
 	if (g_link_state == LINK_WAIT && !s_wait) {
 		if (s_wq_n) { s_def_valid = 0; start_write(); return; }   /* idle: write now */
 		if ((int32_t)(s_now - s_next_at) < 0) return;
+		if (s_paused && !s_force_scan && scanlog_room() && (int32_t)(s_now - scanlog_asked_at()) < (int32_t)T_PAUSE) {
+			s_paused = 0; g_link_state = LINK_SCAN;      /* the page is back: go on */
+			mb_log("stove: discovery goes on");
+			scan_next();
+			return;
+		}
 		if (g_dp_count && !s_force_scan && g_link_present &&
 		    (int32_t)(s_now - s_reident_at) < 0) go_poll();
 		else go_ident();                           /* boot, absent, rediscovery, periodic */
@@ -918,7 +904,6 @@ void stove_link_tick(uint32_t ms)
 	case LINK_IDENT: ident_step(); break;
 	case LINK_SCAN:  scan_step();  break;
 	case LINK_POLL:  poll_step();  break;
-	case LINK_WATCH: take_answer(); watch_next(); break;
 	case LINK_PROBE: probe_step(); break;
 	}
 }

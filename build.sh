@@ -33,7 +33,6 @@ SRCS="
  app/sha256.c
  app/scanlog.c app/textlog.c app/probe.c app/auth.c
  app/noise.c app/monocypher.c app/apikey.c
- app/endpoints.c
  app/dpname.c
  app/otapw.c
  app/linkcheck.c

@@ -1,18 +1,26 @@
 #include <string.h>
 #include "dpname.h"
+#include "stove.h"
 #include "nvm.h"
 #include "flash_map.h"
 #include "samd21_regs.h"
 
-typedef struct { uint32_t key, crc; char name[56]; } slot_t;    /* one flash page */
+/* one flash page per datapoint. Up to 1.16 only the name, its CRC over the 32
+   name bytes; since then also unit and limits, the CRC over all after it. */
+typedef struct { uint32_t key, crc; char name[DPNAME_LEN + 1]; char unit[DPUNIT_LEN + 1]; int32_t lo, hi; uint32_t flags; } slot_t;
+#define F_LIM  1u
+#define META   0x4154454Du   /* "META" in the CRC: tells the formats apart */
+typedef char slot_is_64[sizeof(slot_t) == 64 ? 1 : -1];
 #define SLOTS   ((const slot_t *)DPNAME_BASE)
 #define PER_ROW ((int)(FLASH_ROW_SZ / sizeof(slot_t)))
 static int s_used;                 /* slots up to the last used one */
 
+static uint32_t crc_new(const slot_t *s) { return crc32((const uint8_t *)s->name, sizeof(*s) - 8u) ^ s->key ^ META; }
+static int is_new(const slot_t *s) { return s->crc == crc_new(s) && s->unit[DPUNIT_LEN] == 0; }
 static int slot_ok(const slot_t *s)
 {
 	return s->key != 0xFFFFFFFFu && s->name[DPNAME_LEN] == 0 &&
-	       (crc32((const uint8_t *)s->name, DPNAME_LEN) ^ s->key) == s->crc;
+	       (is_new(s) || (crc32((const uint8_t *)s->name, DPNAME_LEN) ^ s->key) == s->crc);
 }
 
 /* Name by name into the new row, the old row goes last: a power cut in
@@ -52,7 +60,15 @@ static int find(uint32_t key)
 	return -1;
 }
 
-const char *dpname_get(uint32_t key) { int i = find(key); return i < 0 ? 0 : SLOTS[i].name; }
+const char *dpname_get(uint32_t key) { int i = find(key); return i < 0 || !SLOTS[i].name[0] ? 0 : SLOTS[i].name; }
+const char *dpname_unit(uint32_t key) { int i = find(key); return i < 0 || !is_new(&SLOTS[i]) || !SLOTS[i].unit[0] ? 0 : SLOTS[i].unit; }
+int dpname_lim(uint32_t key, int32_t *lo, int32_t *hi)
+{
+	int i = find(key);
+	if (i < 0 || !is_new(&SLOTS[i]) || !(SLOTS[i].flags & F_LIM)) return 0;
+	*lo = SLOTS[i].lo; *hi = SLOTS[i].hi;
+	return 1;
+}
 
 /* Printable, valid UTF-8 (Home Assistant drops the connection otherwise), no
    ';' (separator of our lists). */
@@ -73,25 +89,32 @@ static int name_ok(const char *s, int n)
 	return 1;
 }
 
-int dpname_set(uint32_t key, const char *s, int n)
+static void trim(const char **s, int *n) { while (*n && **s == ' ') { (*s)++; (*n)--; } while (*n && (*s)[*n-1] == ' ') (*n)--; }
+
+/* all empty and lim 0 removes the entry. A full table takes the place of a
+   datapoint that is no longer in the ESPHome set. */
+int dpname_set_meta(uint32_t key, const char *s, int n, const char *u, int un, int lim, int32_t lo, int32_t hi)
 {
-	slot_t row[4];
-	int i = find(key), r;
-	while (n && *s == ' ') { s++; n--; }
-	while (n && s[n-1] == ' ') n--;
-	if (!name_ok(s, n)) return -1;
+	slot_t row[4], *e;
+	int i = find(key), r, keep;
+	trim(&s, &n); trim(&u, &un);
+	if (!name_ok(s, n) || un > DPUNIT_LEN || !name_ok(u, un) || (lim && lo > hi)) return -1;
+	keep = n || un || lim;
 	if (i < 0) {
-		if (!n) return 0;
+		if (!keep) return 0;
 		for (i = 0; i < DPNAME_MAX && slot_ok(&SLOTS[i]); i++) { }
+		if (i == DPNAME_MAX) for (i = 0; i < DPNAME_MAX && stove_find(SLOTS[i].key) >= 0; i++) { }
 		if (i == DPNAME_MAX) return -2;
 	}
 	r = i / PER_ROW * PER_ROW;
 	memcpy(row, &SLOTS[r], sizeof(row));
-	memset(&row[i-r], n ? 0 : 0xFF, sizeof(slot_t));
-	if (n) {
-		memcpy(row[i-r].name, s, (uint32_t)n);
-		row[i-r].key = key;
-		row[i-r].crc = crc32((const uint8_t *)row[i-r].name, DPNAME_LEN) ^ key;
+	e = &row[i-r];
+	memset(e, keep ? 0 : 0xFF, sizeof(slot_t));
+	if (keep) {
+		memcpy(e->name, s, (uint32_t)n);
+		memcpy(e->unit, u, (uint32_t)un);
+		e->key = key; e->flags = lim ? F_LIM : 0; e->lo = lim ? lo : 0; e->hi = lim ? hi : 0;
+		e->crc = crc_new(e);
 	}
 	nvm_program((uint32_t)(uintptr_t)&SLOTS[r], (const uint8_t *)row, sizeof(row));
 	dpname_init();

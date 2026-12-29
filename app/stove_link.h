@@ -13,12 +13,11 @@
    - remembered set for this board: poll it round-robin;
    - otherwise discover: query every id of the scan ranges once (read-only:
      A20000-21999, I20000-21999, I30000-30999, I40000-40999, I50000-50999) and
-     log every answer (scanlog.c) and store up to DP_MAX of the answering ids,
-     known ones first, with the board identity (stove.c).
-   After every poll round the next WATCH_CHUNK of the other endpoints are read
-   too, for the change log (endpoints.c). A firmware upload deletes the list of
-   endpoints; it is then discovered again once. A discovery stops every
-   SCAN_CHUNK ids for a poll round, so Home Assistant keeps getting values.
+     hand every answer to the datapoints page (scanlog.h, a small buffer: the
+     discovery waits while it is full, pauses after 2 min without the page and
+     goes on when it is back). The page chooses the set (stove_select()).
+   A discovery stops every SCAN_CHUNK ids for a poll round, so Home Assistant
+   keeps getting values.
    The identity is re-checked every 10 minutes and whenever the stove comes back
    after not answering; if it is unknown (board does not answer C10000), a set of
    which fewer than half answer for 3 rounds also triggers rediscovery. */
@@ -26,7 +25,7 @@
 #define STOVE_LINK_H
 #include <stdint.h>
 
-enum { LINK_WAIT, LINK_IDENT, LINK_SCAN, LINK_POLL, LINK_WATCH, LINK_PROBE, LINK_SNIFF };
+enum { LINK_WAIT, LINK_IDENT, LINK_SCAN, LINK_POLL, LINK_PROBE, LINK_SNIFF };
 
 extern uint8_t  g_link_state;      /* LINK_* */
 extern uint8_t  g_link_present;    /* stove answered in the last round/scan */
@@ -42,7 +41,8 @@ extern uint16_t g_link_writes_ok, g_link_writes_failed;
 
 void stove_link_init(void);
 void stove_link_tick(uint32_t ms);
-int  stove_link_autoselect(void);  /* choose the ESPHome set automatically again; 0 = no list */
+int  stove_link_in_ranges(uint32_t key);   /* a B or J id the discovery asks for */
+int  stove_link_scan_paused(void);  /* discovery waits for the datapoints page */
 int  stove_link_known_board(void); /* the set belongs to the connected board, as far as known */
 uint32_t stove_link_board(void);   /* identity of the connected board, else of the stored set */
 int  stove_link_readonly(void);    /* this board is only read: every write is refused */

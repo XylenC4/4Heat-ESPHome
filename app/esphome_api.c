@@ -71,7 +71,7 @@
 #define API_VER_MINOR 10
 
 /* firmware version, shown on Home Assistant's device page (DeviceInfo) */
-#define FW_VERSION     "1.16.0-enc"
+#define FW_VERSION     "1.17.0-enc"
 
 #define KEY_BTN_ON     9u      /* datapoint keys have a letter in bits 24..31 */
 #define KEY_BTN_OFF    10u
@@ -286,7 +286,8 @@ static void list_dp(apicli_t *c, pbuf *p, int j){
 	pb_string(p, 3, own ? own : i ? i->name : name);
 	if (i) pb_opt_string(p, 5, i->icon);
 	if (k == DPK_SENSOR) {
-		if (i) pb_opt_string(p, 6, i->unit);
+		const char *u = dpname_unit(key);
+		pb_opt_string(p, 6, u ? u : i ? i->unit : 0);
 		if (i && (i->flags & DPF_CENTI)) pb_varint_field(p, 7, (i->flags & DPF_TEMP) ? 1 : 2);   /* decimals */
 		if (i && (i->flags & DPF_DECI)) pb_varint_field(p, 7, 1);
 		pb_opt_string(p, 9, dev_class(i));
@@ -305,12 +306,15 @@ static void list_dp(apicli_t *c, pbuf *p, int j){
 		put_category(p, 8, i);
 		enq(c, MT_LIST_SELECT, gScratch, p->len);
 	} else {                                          /* DPK_NUMBER */
-		pb_opt_float(p, 6, (float)i->min);
-		pb_float(p, 7, (float)i->max);
+		int32_t lo = i->min, hi = i->max;
+		const char *u = dpname_unit(key);
+		dpname_lim(key, &lo, &hi);
+		pb_opt_float(p, 6, (float)lo);
+		pb_float(p, 7, (float)hi);
 		pb_float(p, 8, 1.0f);
 		pb_opt_bool(p, 9, off);
 		put_category(p, 10, i);
-		pb_opt_string(p, 11, i->unit);
+		pb_opt_string(p, 11, u ? u : i->unit);
 		pb_varint_field(p, 12, NUMBER_MODE_BOX);
 		pb_opt_string(p, 13, dev_class(i));
 		enq(c, MT_LIST_NUMBER, gScratch, p->len);
@@ -404,7 +408,14 @@ static void send_list_idx(apicli_t *c, int idx){
 		pb_fixed32(&p, 2, key | KEY_NUMBER_BIT);
 		pb_string(&p, 3, name);
 		pb_string(&p, 5, "mdi:pencil");
-		pb_float(&p, 7, NUMBER_MAX);                  /* min_value 0 = default */
+		{
+			int32_t lo = 0, hi = (int32_t)NUMBER_MAX;
+			const char *u = dpname_unit(key);
+			dpname_lim(key, &lo, &hi);
+			pb_opt_float(&p, 6, (float)lo);
+			pb_float(&p, 7, (float)hi);
+			pb_opt_string(&p, 11, u);
+		}
 		pb_float(&p, 8, 1.0f);
 		pb_varint_field(&p, 9, 1);                    /* disabled_by_default */
 		pb_varint_field(&p, 10, EC_CONFIG);
@@ -537,7 +548,9 @@ static float u2f(uint32_t u){ union { uint32_t u; float f; } x; x.u = u; return 
 static void write_param(int j, float v){
 	const dpinfo_t *i = dp_info(j);
 	float lo = 0.0f, hi = NUMBER_MAX;
+	int32_t l, h;
 	if (is_control(j) && i->kind == DPK_NUMBER) { lo = (float)i->min; hi = (float)i->max; }
+	if (dpname_lim(g_dp[j].key, &l, &h)) { lo = (float)l; hi = (float)h; }   /* the user's limits */
 	if (v >= lo && v <= hi && stove_link_write('B', DP_ID(g_dp[j].key), (uint32_t)(v + 0.5f)) == 0)
 		mb_log("esphome: parameter write queued");
 	else g_dp[j].dirty = 1;

@@ -1,9 +1,9 @@
 #include <string.h>
 #include "stove.h"
+#include "stove_link.h"
 #include "nvm.h"
 #include "flash_map.h"
 #include "dbg.h"
-#include "scanlog.h"
 #include "dpinfo.h"
 
 #define DPS_MAGIC  0x32504434u                /* "4DP2" (v2: with board identity) */
@@ -119,7 +119,8 @@ static void dp_remove(int at)
 
 int stove_select(const char *t, int n)
 {
-	int pass, i, cnt = g_dp_count;
+	int pass, i, cnt = g_dp_count, aut = n > 0 && t[0] == '*';   /* '*': the page's automatic choice */
+	if (aut) { t++; n--; }
 	for (pass = 0; pass < 2; pass++) {             /* 0 = check everything, 1 = apply */
 		uint32_t bkey = 0, m = 0;                  /* the DPF_BITS datapoint and what is chosen of it */
 		for (i = 0; i < n; ) {
@@ -134,12 +135,13 @@ int stove_select(const char *t, int n)
 			if (i + 7 > n || !stove_parse_key(t + i + 1, &key)) return -1;
 			i += 7;
 			at = stove_find(key);
-			if (!pass && on && at < 0 && scanlog_find(key) < 0) return -1;
+			if (!pass && on && at < 0 && !stove_link_in_ranges(key)) return -1;
 			d = dpinfo_find(key);
 			if (d && (d->flags & DPF_BITS)) {
 				if (!bkey) { bkey = key; m = at < 0 ? 0 : ~(uint32_t)s_off & 0x1FFu; }
 				if (bit < 0) bit = STOVE_BYTE;
-				if (on) m |= 1u << bit; else m &= ~(1u << bit);
+				if (aut && on && bit == STOVE_BYTE) m = 0x1FFu;   /* automatic: the byte and all its bits */
+				else if (on) m |= 1u << bit; else m &= ~(1u << bit);
 				continue;
 			}
 			if (bit >= 0) return -1;
@@ -160,10 +162,11 @@ int stove_select(const char *t, int n)
 		if (!pass && cnt > DP_MAX) return -2;
 		if (!pass && cnt < 1) return -3;
 	}
-	s_user = 1;
+	s_user = !aut;
+	if (stove_link_board()) s_ident = stove_link_board();   /* the board it was chosen on */
 	persist();
 	g_dp_set_changed = 1;
-	mb_log("stove: datapoints chosen by the user");
+	mb_log(aut ? "stove: datapoints chosen automatically" : "stove: datapoints chosen by the user");
 	return 0;
 }
 

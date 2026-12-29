@@ -17,7 +17,6 @@
 #include "scanlog.h"
 #include "wifi_join.h"
 #include "wifilog.h"
-#include "endpoints.h"
 #include "dpname.h"
 #include "led.h"
 #include "linkcheck.h"
@@ -262,10 +261,8 @@ int main(void)
 	srv_check_init();
 	wdt_init();               /* ~8 s watchdog: auto-reset if we ever hang */
 	nvm_init();
-	scanlog_init();           /* list of the last discovery */
 	textlog_init();           /* its text answers (identity letters) */
 	probe_init();             /* answers of a previous probe or listen run */
-	ep_init();                /* their repeats and change log */
 	dpname_move();
 	dpname_init();
 	stove_init();             /* remembered stove datapoints -> entities at boot */

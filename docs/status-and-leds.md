@@ -15,7 +15,8 @@
   [Web interface switch](home-assistant.md#web-interface-switch) in Home
   Assistant can turn all these pages off (open for 5 min after a reset, with
   a *Keep them on* button);
-- a *Rediscover stove datapoints* button;
+- a *Rediscover stove datapoints* button; while a discovery waits for the
+  `/datapoints` page (which keeps the list), it says so;
 - links to *All datapoints*, *Wi-Fi*, *Firmware update* and *Log out*;
 - links to the [research tools](research-tools.md) *Probe scan* and *Listen mode*
   (not in a build with `-DNO_RESEARCH`).
@@ -25,9 +26,8 @@
 | Request | Content |
 |---------|---------|
 | `GET /stove.txt` | link state (incl. confirmed/failed writes and `ha=` connected API clients), slots (see [Firmware update](firmware-update.md#which-version-runs)), every raw value |
-| `GET /datapoints.txt` | all endpoints, as on `/datapoints` |
-| `GET /datapoints.txt?short` | the same, with ranges like `*J30256-30999` for IDs that only repeat others (what the page loads) |
-| `GET /changes.txt` | the endpoints that changed, see [Datapoints](datapoints.md#watching-all-endpoints) |
+| `GET /datapoints.txt` | the ESPHome set with live values, then the text answers; first line: discovery state |
+| `GET /scan.txt?from=N` | the discovery's answers from number N on; frees those before N (what the `/datapoints` page collects) |
 | `GET /wifilog.txt` | the [Wi-Fi log](wifi.md#wi-fi-log) |
 | `GET /probe.txt`, `GET /sniff.txt` | [research tools](research-tools.md) |
 

@@ -62,8 +62,8 @@ An ESP32-C6 left inside the case gives SWD over Wi-Fi: see
 | `0x00000` | bootloader (8 KB) |
 | `0x02000` | BOOT0: firmware (103 KB) |
 | `0x1BC00` | BOOT1: firmware (103 KB) |
-| `0x35800` | names given to endpoints (8 KB) |
-| `0x37800` | list of the last discovery (26 KB: 2 bytes per answer, 8 more if it is not 0) |
+| `0x35800` | your names, units and limits of ESPHome datapoints (8 KB) |
+| `0x37800` | free (26 KB; up to 1.16 the list of the last discovery, now kept by the browser) |
 | `0x3E000` | config (Wi-Fi credentials) |
 | `0x3E400` | remembered stove datapoints |
 | `0x3E800` | web password (salted SHA-256) |

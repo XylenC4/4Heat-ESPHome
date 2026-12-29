@@ -69,5 +69,12 @@ only files up to 95 KB, and the old bootloader starts 1.16. Do not go back
 to 1.15 or older after step 1: a discovery there writes its list over the
 new names and the end of BOOT1.
 
+## 1.17: the datapoint list moves to the browser
+
+1.17 needs the 103 KB slots (1.16). It keeps the chosen set, the names and all
+settings, and does not discover again. It no longer keeps the list of the last
+discovery in flash: a new discovery hands its answers to the `/datapoints` page,
+which keeps them in the browser (see [Datapoints](datapoints.md#discovery)).
+
 Updating from 1.10.4 or older needs the new bootloader first, see
 [Getting started](getting-started.md#updating-from-1104-or-older).

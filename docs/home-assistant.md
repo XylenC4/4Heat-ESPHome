@@ -15,8 +15,9 @@ MQTT broker, no custom Home Assistant plugin.
   half-discovered device.
 - During a rediscovery a connected Home Assistant stays connected; new
   connections wait until it has finished.
-- When the set of datapoints changes (another board, your own selection), Home
-  Assistant is disconnected briefly so it reads the new entity list.
+- When the set of datapoints changes (another board, your own selection, names,
+  units or limits), Home Assistant is disconnected briefly so it reads the new
+  entity list.
 
 ## Encryption
 
@@ -71,7 +72,7 @@ use the switch too.
 
 Up to 128 endpoints become entities: known IDs first, then unknown read-only
 ones, then unknown settings. Which ones can be changed on `/datapoints`, see
-[Datapoints](datapoints.md#your-own-names-and-selection).
+[Datapoints](datapoints.md#your-own-selection-names-units-and-limits).
 
 Known IDs (`app/dpinfo.c`) get a name, unit and type, and only take effect if the
 stove actually answers them:
@@ -110,8 +111,9 @@ every stove. The [Clima600](clima600.md) has a table of its own and is only read
 - the selects and numbers above.
 
 Writes go out between polls (immediately, even during a discovery), are retried 3
-times, and the board's echo updates the value. Only discovered `B` parameters
-(within the control's range) and those three commands are accepted; anything else
+times, and the board's echo updates the value. Only `B` parameters of the set
+(within the control's range, or your own [limits](datapoints.md#your-own-selection-names-units-and-limits))
+and those three commands are accepted; anything else
 is refused and the control snaps back.
 
 Not yet verified on a real stove: how each board confirms writes, and whether

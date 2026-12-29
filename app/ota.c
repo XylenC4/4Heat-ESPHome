@@ -11,7 +11,6 @@
 #include "samd21_regs.h"
 #include "dbg.h"
 #include "ota_check.h"
-#include "scanlog.h"
 #include "wifilog.h"
 #include "wdt.h"
 
@@ -58,7 +57,6 @@ void ota_begin(uint32_t total)
 		slot_load(&r);
 		if (r.valid & (1u << t)) { r.valid &= (uint8_t)~(1u << t); slot_save(&r); }   /* the version kept there is gone now */
 	}
-	scanlog_upload(g_active ? g_base + ((total + FLASH_ROW_SZ - 1u) & ~(FLASH_ROW_SZ - 1u)) : 0);   /* old staging area: may reach the list */
 	MB.d1 = total;
 	mb_log(g_active ? "ota: begin" : "ota: bad size");
 }

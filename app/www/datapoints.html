@@ -6,25 +6,24 @@ th{white-space:nowrap}.v{cursor:pointer;color:#999;padding:0 4px}.v.on{color:#c0
 <div class=f><button id=sv class=on onclick=save()>Save ESPHome selection</button><button onclick=auto()>Automatic selection</button></div>
 <div class=f><button id=bk onclick=bak()>Save all settings to a file</button><button id=rs onclick="K||$('fi').click()">Restore settings from a file</button></div><input type=file id=fi accept=.txt hidden>
 <p id=s></p><dialog id=d><form method=dialog><div id=dt></div><div class=f><button class=on value=1 id=dy></button><button value=0>Cancel</button></div></form></dialog>
-<table><thead><tr><th><input type=checkbox id=a title='Select all rows shown' onchange=mass()>ESP<th>ID<th>Name<th>Value<th>Access<th>Limits<th>Changes<th>Last values (times seen, since)</thead><tbody id=t></tbody></table><p><a href='/'>&larr; Back</a></p><div id=m hidden></div>
-<script>var $=x=>document.getElementById(x),R=[],M={},P={},S=[],V={},Z=[],N=0,H=0,B=0,o,T,MS=x=>$('s').textContent=x;
-/* N entries received, H rows shown, Z repeats waiting for their value */
+<table><thead><tr><th><input type=checkbox id=a title='Select all rows shown' onchange=mass()>ESP<th>ID<th>Name<th>Value<th>Access<th>Limits</thead><tbody id=t></tbody></table><p><a href='/'>&larr; Back</a></p><div id=m hidden></div>
+<script>var $=x=>document.getElementById(x),R=[],P={},S=[],H=0,B=0,T,MS=x=>$('s').textContent=x;
+/* H rows shown. The answers of the discovery are kept in this browser only (localStorage 'dpscan': g = discovery, n = answers taken, l = rows, d = complete, a = chosen automatically). */
 /* K: 1 = all settings are being read or written, 2 = stop it */
 var K=0,sl=t=>new Promise(f=>setTimeout(f,t)),el=(t,p,...k)=>{var e=Object.assign(document.createElement(t),p);e.append(...k);return e},tx=x=>el('p',{textContent:x});try{localStorage.removeItem('pw')}catch(e){}
 function dlg(y,...f){var d=$('d');$('dt').replaceChildren(...f);$('dy').textContent=y;d.returnValue='';d.showModal();return new Promise(k=>d.onclose=()=>k(d.returnValue=='1'))}
 /* POST with the session (login cookie); without one, off to the login page */
 async function au(u,b){var x=await ft(u,{method:'POST',body:b});if(x.status==401)location='/login';return x}
 async function post(u,b){try{var x=await au(u,b);if(!x)return false;MS(await x.text());return x.ok}catch(e){MS('Failed: '+e.message)}}
-function ago(s){return s=='-'?'before':s<60?s+' s ago':s<3600?(s/60|0)+' min ago':(s/3600).toFixed(1)+' h ago'}
 var esp=r=>r[4][0]=='e',want=r=>r[0]in P?P[r[0]]:esp(r);
-function info(){var c=ids().size;$('i').textContent=(S[0]=='1'?'Discovery running: '+S[1]+' of '+S[2]+' IDs. ':N<S[5]?'Loading… ':'')+H+' of '+S[5]+' shown. '+Object.keys(M).length+' changed. ESPHome: '+c+' of max. '+S[4]+(S[3]=='1'?' (your selection)':' (automatic)');
+function info(){var c=ids().size,q=Q,w=S[0]=="1";$('i').textContent=(w?'Discovery running: '+S[1]+' of '+S[2]+' IDs'+(S[7]=='1'?', waiting for this page':'')+'. Keep the page open until it is complete. ':'')+(q.l.length?'Discovery kept in this browser: '+q.n+' answers'+(q.d?'':' (not complete)')+'. ':'No discovery in this browser: start one on the status page. ')+H+' rows shown. ESPHome: '+c+' of max. '+S[4]+(S[3]=='1'?' (your selection)':' (automatic)');
 $('sv').textContent='Save ESPHome selection'+(Object.keys(P).length?' ('+Object.keys(P).length+' edited)':'');var v=shown(),w=v.filter(want).length,a=$('a');a.checked=w&&(w==v.length||c>=S[4]);a.indeterminate=c&&!a.checked}
 var shown=()=>R.filter(r=>r.t),id=r=>(r.p||r)[0],ids=()=>new Set(R.filter(want).map(id)),pick=(r,v)=>{if(v==esp(r))delete P[r[0]];else P[r[0]]=v};
 /* the box beside "ESP": on = the rows shown, as many as ESPHome can take; off = everything. The bits of a byte and the byte count as one endpoint: ids(). (Not named all: in an onchange attribute that is document.all.) */
 function mass(){var v=$('a').checked,u=ids(),m=0;(v?shown():R).forEach(r=>{if(v&&!u.has(id(r))){if(u.size>=S[4])return m++;u.add(id(r))}pick(r,v);if(r.t)r.t.cells[0].firstChild.checked=v});
 MS(!v?'Everything deselected, also rows not shown. Not saved yet.':m?'ESPHome can take '+S[4]+' endpoints at most: '+m+' of the rows shown were not selected.':'');info()}
 /* Column filters: X[column] = {q: text it must contain, s: set of values, i: 1 = only those in the set, 0 = all but those}. cv() = text of a column, w = filter to skip. */
-var fmt=(r,v)=>r[7]?(v/r[7]).toFixed(r[7]>10?2:1):v+'',lim=r=>r[6]?fmt(r,r[5])+' to '+fmt(r,r[6]):'';
+var fmt=(r,v)=>r[7]?(v/r[7]).toFixed(r[7]>10?2:1):v+'',lim=r=>r[5]!==''&&r[6]!==''&&r[6]!=null?fmt(r,r[5])+' to '+fmt(r,r[6]):'';
 /* new raw value v for row r: number and unit */
 function setv(r,v){var f=fmt(r,r[1]);r[3]=(r[3]||'').startsWith(f)?fmt(r,v)+r[3].slice(f.length):'';r[1]=v+''}
 async function op(r,w){if(K)return;var t=r[0]+(r[2]?' '+r[2]:''),v,d=+r[7]||1,u,x;if(w){u=(r[3]||'').startsWith(fmt(r,r[1]))?r[3].slice(fmt(r,r[1]).length):'';
@@ -40,14 +39,14 @@ async function run(r,v){var x=v==null?await ft('/dp-read?'+r[0]):await au('/dp-w
 /* the same for a list of [row, value]; each up to 6 times, stops at the first that fails */
 async function each(l,m,f){for(var i=0,n,x;i<l.length;i++){MS(m+' '+(i+1)+' of '+l.length+'…');for(n=0;;){if(K>1)throw Error('stopped');x=1;try{x=await run(l[i][0],l[i][1]);if(!x)throw Error('no password');if(x[1]!='3')break;throw Error('no answer from '+l[i][0][0])}catch(e){if(++n>5||!x||K>1)throw e;await sl(500)}}f&&f(l[i],x)}}
 async function bulk(f){if(K){K=2;return}K=1;$('bk').textContent='Stop';try{await f()}catch(e){MS('Failed: '+e.message)}K=0;$('bk').textContent='Save all settings to a file'}
-var prod=async()=>((await(await fetch('/stove.txt')).text()).match(/product=(\S+)/)||[])[1]||'?',full=()=>{if(S[0]!='0'||N<S[5])throw Error('wait until the list is complete')};
+var prod=async()=>((await(await fetch('/stove.txt')).text()).match(/product=(\S+)/)||[])[1]||'?',full=()=>{if(S[0]=='1')throw Error('wait until the discovery is complete');if(!Q.d)throw Error('no complete discovery in this browser: start one on the status page')};
 /* file: "# 4Heat settings <product> <count> <date>", then "ID;raw value;name;shown value" */
 function bak(){return bulk(async()=>{full();var p=await prod(),l=R.filter(r=>r[0][0]=='B'&&!r[4].includes('=')).map(r=>[r]),d=new Date(),a;if(!l.length)throw Error('no settings');await each(l,'Reading setting');d=new Date(d-d.getTimezoneOffset()*6e4).toISOString().slice(0,16).replace('T','_').replace(':','');a=el('a',{download:'4heat_'+p.replace(/\W/g,'')+'_'+d+'.txt',href:URL.createObjectURL(new Blob(['# 4Heat settings '+p+' '+l.length+' '+d+'\n'+l.map(([r])=>[r[0],r[1],r[2],r[3]||r[1]].join(';')).join('\n')+'\n'],{type:'text/plain'}))});a.click();MS(l.length+' settings read from the controller and saved as '+a.download)})}
 /* restore: reads the settings of the file first, writes only those that differ */
 $('fi').onchange=()=>{var f=$('fi').files[0];if(f)bulk(async()=>{var l=(await f.text()).split(/\r?\n/),h=l.shift().match(/^# 4Heat settings (\S+) (\d+) /),p,w=new Map(),no=0,c,k,bad=[];$('fi').value='';full();if(!h)throw Error('this is no settings file');l.forEach(y=>{if(!y)return;var m=y.match(/^(B\d{5});(-?\d+);/);if(!m)throw Error('damaged line in the file: '+y.slice(0,40));w.set(m[1],+m[2])});if(w.size!=h[2])throw Error('the file is not complete');p=await prod();if(p=='?'||p!=h[1])throw Error('the file is from another controller ('+h[1]+', this one is '+p+')');l=R.filter(r=>w.has(r[0])).map(r=>[r]);no=w.size-l.length;await each(l,'Comparing setting');l=l.filter(([r])=>+r[1]!=w.get(r[0]));no=no?'\n'+no+' settings of the file do not exist here.':'';if(!l.length)return MS('Nothing to restore: all settings are as in the file.'+no);k=l.map(([r])=>{var v=w.get(r[0]),q=r[6]?v>=+r[5]&&v<=+r[6]:v>=-32768&&v<=32767;c=el('input',{type:'checkbox',checked:q,disabled:!q});return[r,v,c,el('label',{},c,r[0]+' '+(r[2]||'(unknown setting)')+': '+(r[3]||r[1])+' → '+fmt(r,v)+(q?'':' (outside the limits)'))]});if(!await dlg('Write to the controller',tx(l.length+' settings differ from the file. Now → file. Untick what should stay as it is.'+no+(l.some(([r])=>!r[6])?'\nThe meaning of unknown settings is not known; a wrong value can disturb the heating.':'')),el('div',{},...k.map(x=>x[3]))))return MS('Nothing written');k=k.filter(x=>x[2].checked);c=0;try{await each(k,'Writing setting',(x,y)=>{y[1]=='1'?c++:bad.push(x[0][0])})}catch(e){throw Error(e.message+'. '+c+' of '+k.length+' settings were written. Restore again to continue.')}MS(c+' of '+k.length+' settings written and read back.'+(bad.length?' NOT accepted by the controller: '+bad.join(', '):''))})};
 /* type of a row, for the filter of the ID column */
 var TY=['Parameter','Sensor','Output','Unknown value','Repeat'],ty=r=>TY[r[4].includes('=')?4:r[0][0]=='B'?0:r.p||r[0]=='J30016'&&R.some(b=>b.p==r)?2:r[2]?1:3];
-var X={},cv=(r,c)=>{var m=r.p?0:M[r[0]];return c==0?want(r)?'on':'off':c==1?r[0]:c==2?r[2]:c==3?r[3]||r[1]:c==4?r.p?'':r[0][0]=='B'?'read/write':'read':c==5?lim(r):!m?'':c==6?m[0]:m.slice(1).map(v=>v.split(',')[0]).join(', ')};
+var X={},cv=(r,c)=>c==0?want(r)?'on':'off':c==1?r[0]:c==2?r[2]:c==3?r[3]||r[1]:c==4?r.p?'':r[0][0]=='B'?'read/write':'read':c==5?lim(r):'';
 function pass(r,w){var c,x;for(c in X)if(c!=w){x=cv(r,c);if(!x.toLowerCase().includes(X[c].q)||X[c].s.has(x)!=X[c].i||X[c].k.size&&!X[c].k.has(ty(r)))return 0}return 1}
 function mark(){document.querySelectorAll('.v').forEach((e,c)=>e.classList.toggle('on',c in X))}
 function menu(c,h){var m=$('m'),x=X[c]||{q:'',s:new Set(),i:0,k:new Set()},E=(t,p,k)=>{var e=document.createElement(t);if(k)e.textContent=k;p.append(e);return e},t,b,l,
@@ -60,40 +59,48 @@ m.hidden=0;var p=h.getBoundingClientRect();m.style.top=p.bottom+scrollY+'px';m.s
 document.querySelectorAll('th').forEach((h,c)=>{var e=document.createElement('span');e.className='v';e.textContent='▾';e.title='Filter';h.append(e);e.onclick=()=>{if(!$('m').hidden&&$('m').c==c)$('m').hidden=1;else menu(c,h)}});
 onmousedown=e=>{if(!e.target.closest('#m,.v'))$('m').hidden=1};onkeydown=e=>{if(e.key=='Escape')$('m').hidden=1};
 var IC=[['Read now','M20 11a8 8 0 1 0-2 6M20 4v7h-7'],['Write','M4 20l1-5L16 4l4 4L9 19zM14 6l4 4']].map(k=>{var b=el('button',{className:'ic',title:k[0]});b.innerHTML='<svg viewBox="0 0 24 24"><path d="'+k[1]+'"/></svg>';b.setAttribute('aria-label',k[0]);return b});
-function row(r){var c=M[(r.p||r)[0]];r.t=0;if(!pass(r))return '';if(r.p)c=0;else H++;
+function row(r){r.t=0;if(!pass(r))return '';if(!r.p)H++;
 var o=r.t=document.createElement('tr'),k=document.createElement('input'),e,a=x=>{e=o.insertCell();e.textContent=x;return e};
 k.type='checkbox';k.checked=want(r);k.onchange=()=>{pick(r,k.checked);info()};a('');e.append(k);
 a(r[0]);var m=r[4].split('=')[1];if(m){var z=document.createElement('small');z.textContent=' = '+m;e.append(z)}
-a(r[2]||'(name)');if(!r.p){e.className='n';e.onclick=()=>name(r)}a(r[3]||r[1]);a('');if(!r.p)IC.forEach((k,w)=>{if(w&&r[0][0]!='B')return;var y=k.cloneNode(true);y.onclick=()=>op(r,w);e.append(y)});a(lim(r));a(c?c[0]:'');
-a(c?c.slice(1).map(v=>{v=v.split(',');return v[0]+' ('+v[1]+'x, '+ago(v[2])+')'}).join(', '):'');return o}
+a(r[2]||'(name)');if(!r.p&&esp(r)){e.className='n';e.title='Name, unit and limits in ESPHome';e.onclick=()=>meta(r)}a(r[3]||r[1]);a('');if(!r.p)IC.forEach((k,w)=>{if(w&&r[0][0]!='B')return;var y=k.cloneNode(true);y.onclick=()=>op(r,w);e.append(y)});a(lim(r));return o}
 function draw(){H=0;var f=document.createDocumentFragment();R.forEach(r=>f.append(row(r)));$('t').replaceChildren(f);info()}
-function name(r){var x=prompt('Name for '+r[0]+' (empty = default)',r[2]);if(x!==null)post('/dp-name',r[0]+' '+x).then(k=>{if(k)load(1)})}
+/* own name, unit and limits (raw values) of an ESPHome datapoint; empty = the table's */
+async function meta(r){var h=r[4],f=[['Name',h.includes('n')?r[2]:'',r[2]||r[0]],['Unit',h.includes('u')?r[8]:'',r[8]],['Lowest value (raw)',h.includes('l')?r[5]:'',r[5]],['Highest value (raw)',h.includes('l')?r[6]:'',r[6]]].map(([l,v,p])=>[l,el('input',{value:v,placeholder:p||''})]);
+if(!await dlg('Save',tx(r[0]+' in ESPHome. Empty fields: as the table has it.'+(r[7]?' Limits as raw values ('+r[7]+' = 1).':'')+' Home Assistant reconnects.'),...f.map(([l,i])=>el('label',{},l,i))))return;
+var v=f.map(x=>x[1].value.trim());if(v.some(x=>x.includes(';')))return MS('Not saved: no ; please');if((v[2]=='')!=(v[3]==''))return MS('Not saved: both limits or none');
+if(await post('/dp-meta',[r[0],...v].join(';')))load()}
 async function save(){var k=Object.keys(P).sort((a,b)=>P[a]-P[b]),n=ids().size,i;if(!k.length)return MS('Nothing edited');
 /* removals first */
 if(n<1||n>S[4])return MS('Not saved: '+n+' endpoints selected, 1 to '+S[4]+' are possible');
 if(k.length>150)k.splice(150,0,k.shift());
 /* two requests: never remove all in the first */
-for(i=0;i<k.length;i+=150)if(!await post('/dp-select',k.slice(i,i+150).map(x=>{var b=x[7];return(b?P[x]?b:'abcdefgh'[b]:P[x]?'+':'-')+x.slice(0,6)}).join(''))){if(i)load(1);return}P={};load(1)}
-function auto(){if(confirm('Let the module choose the endpoints for ESPHome?'))post('/dp-select','auto').then(o=>{if(o){P={};load(1)}})}
+for(i=0;i<k.length;i+=150)if(!await post('/dp-select',k.slice(i,i+150).map(x=>{var b=x[7];return(b?P[x]?b:'abcdefgh'[b]:P[x]?'+':'-')+x.slice(0,6)}).join(''))){if(i)load();return}P={};load()}
+/* the choice the module made up to 1.16: known IDs first, then unknown read-only, then unknown settings; no repeats; on a Clima600 (only read) only values that are not 0 */
+async function auto(quiet){if(!quiet&&!confirm('Choose the endpoints for ESPHome automatically from the discovery kept in this browser?'))return;if(!Q.d)return MS('Not possible: no complete discovery in this browser');
+var cl=S[8]=='1',bk=r=>/^[BJ]\d+$/.test(r[0]),rk=r=>!bk(r)?3:r[2]&&!r[4].includes('n')?0:r[4].includes('=')?3:cl?r[0][0]=='J'&&/[1-9]/.test(r[1])?1:3:r[0][0]=='J'?1:2,c=[0,0,0,0],room=+S[4],k=new Set(),i,
+pb=new Set(R.filter(r=>r.p&&esp(r)).map(r=>r.p[0])),cur=0,add=[],del=[],l;R.forEach(r=>c[rk(r)]++);for(i=0;i<3;i++){if(c[i]>room)c[i]=room;room-=c[i]}
+R.forEach(r=>{var x=rk(r);if(x<3&&c[x]){c[x]--;k.add(r[0])}});if(!k.size)return MS('Nothing to choose');
+R.forEach(r=>{if(!bk(r))return;var e=esp(r)||pb.has(r[0]);cur+=e;if(k.has(r[0])&&!e)add.push('+'+r[0]);if(!k.has(r[0])&&e)del.push('-'+r[0])});
+l=del.concat(add);if(add.length&&del.length>=cur)l.unshift(l.splice(del.length,1)[0]);if(!l.length)return MS('ESPHome has the automatic choice already');
+for(i=0;i<l.length;i+=150)if(!await post('/dp-select','*'+l.slice(i,i+150).join('')))return;P={};MS('Chosen automatically: '+k.size+' endpoints. Home Assistant reconnects.')}
 /* calls cb with the complete lines as they arrive; a cut last line is dropped */
 async function get(u,cb){var d=(await fetch(u)).body.getReader(),t=new TextDecoder(),b='',x,l;do{x=await d.read();b+=t.decode(x.value||new Uint8Array(),{stream:!x.done});l=b.split('\n');b=l.pop();cb(l)}while(!x.done)}
-function clear(){R=[];V={};Z=[];N=0}
-function chg(l){var z=!Object.keys(X).length;M={};l.forEach(y=>{y=y.split(';');M[y[0]]=y.slice(1)});
-R.forEach(r=>{if(r.p){r[1]=(r.p[1]>>r[0].split('.')[1]&1)+'';r[3]=r[1]>0?'on':'off'}else{var c=M[r[0]],v=c&&c[1].split(',')[0];if(!c)return;if(v!=r[1])setv(r,v)}
-var t=r.t;if(z&&t){r.p||H--;t.replaceWith(row(r))}});z?info():draw()}
-/* rows of the short list; quiet = the old table stays until all is there */
-function fill(l,quiet){var n=R.length,f=document.createDocumentFragment();l.forEach(y=>{if(!y)return;if(y[0]!='*'){y=y.split(';');while(y.length<5)y.push('');if(y[0].includes('.'))y.p=o;else V[y[0]]=y[1],o=y,N++;R.push(y);return}
-var a=y.slice(2).split('-'),i=+a[0],r;for(;i<=a[1];i++,N++){r=[y[1]+i,'','','','=J'+(30000+i%10000%256)];R.push(r);Z.push([r,i])}});
-Z=Z.filter(z=>{var v=V[z[0][4].slice(1)],r=z[0];if(v==null)return 1;r[1]=z[1]<3e4&&v<0?+v+65536+'':z[1]<4e4?v:z[1]<5e4?(+v).toString(2):v*100+'';if(!quiet&&r.t)r.t.cells[3].textContent=r[1]});
-if(!quiet){for(;n<R.length;n++)f.append(row(R[n]));$('t').append(f);info()}}
-/* the list from entry N on (all = again from the start), then the changes */
-async function load(all){if(B){if(all)B=2;return}B=1;clearTimeout(T);var was=S[0],quiet=0,again,k,h;try{if(all){quiet=R.length;clear()}
-do{again=0;k=N;h=1;await get('/datapoints.txt?short&from='+N,l=>{if(h&&l.length){h=0;S=l.shift().slice(1).split(';');
-if(+S[5]<N){clear();quiet=0;again=1;$('t').replaceChildren();H=0}}if(!again)fill(l,quiet)});
-/* shorter: a new discovery */
-if(S[0]=='1')was='1';else if(was=='1'){was=0;quiet=1;clear();again=1}else if(N<S[5]&&N>k)again=1}while(again);
-/* finished: once more with the repeats; or cut off: go on */
-if(quiet)draw();if(S[0]!='1'){k=[];await get('/changes.txt',l=>k.push(...l));chg(k.slice(1))}
-}catch(e){if(quiet)draw();$('i').textContent='Failed: '+e.message+'. Trying again…'}all=B==2;B=0;T=setTimeout(tick,all?0:S[0]=='1'||N<S[5]||!S[0]?3e3:3e4,all)}
-function tick(all){if(document.hidden)T=setTimeout(tick,3e3,all);else load(all)}
+var SK='dpscan',Q=(()=>{try{return JSON.parse(localStorage.getItem(SK))}catch(e){}})()||{g:'0',n:0,l:[]},keep=()=>{try{localStorage.setItem(SK,JSON.stringify(Q))}catch(e){MS('Not kept in this browser: '+e.message)}};
+async function lines(u){var a=[];await get(u,l=>a.push(...l));return a.filter(x=>x)}
+/* the rows: the discovery kept here, the ESPHome set with its live values over it, then the text answers */
+function build(l){var m=new Map(),t=[];Q.l.forEach(y=>{y=y.split(';');while(y.length<9)y.push('');y[4]=y[4].replace(/[enul]/g,'');m.set(y[0],y)});
+l.forEach(y=>{y=y.split(';');while(y.length<9)y.push('');if(/^[BJ]\d/.test(y[0]))m.set(y[0],y);else t.push(y)});
+R=[...m.values()].sort((a,b)=>a[0]<b[0]?-1:1);R.forEach(r=>{if(r[0].includes('.'))r.p=m.get(r[0].split('.')[0])});R.push(...t);
+/* repeats: J30000 + n shows the same as J30000 + n + 256 (zero or not): then every J ID repeats one of J30000-J30255 */
+var v=k=>{var r=m.get('J'+k);return r&&/[1-9]/.test(r[1])?1:0},both=0,one=0,i;for(i=0;i+256<1000;i++){var a=v(30000+i),b=v(30256+i);both+=a&b;one+=a^b}
+if(m.has('J30999')&&both>=6&&one*8<=both)R.forEach(r=>{if(r.p||!/^J\d+$/.test(r[0]))return;var d=+r[0].slice(1),c=30000+d%10000%256;if(c!=d)r[4]+='=J'+c});draw()}
+/* the ESPHome set; while a discovery runs, its new answers (which frees them in the module) */
+async function load(){if(B)return;B=1;clearTimeout(T);var go=0;try{var l=await lines('/datapoints.txt'),h,gone=0,m,k;S=l.shift().slice(1).split(';');
+if(S[6]!='0'&&S[6]!=Q.g){Q={g:S[6],n:0,l:[],d:0};keep()}
+while(S[6]!='0'&&Q.g==S[6]&&!Q.d){m=await lines('/scan.txt?from='+Q.n);h=m.shift().slice(1).split(';');if(h[0]!=Q.g)break;if(+h[1]>Q.n){gone+=h[1]-Q.n;Q.n=+h[1]}
+k=m.filter(x=>!x.split(';')[0].includes('.')).length;Q.l.push(...m);Q.n+=k;if(h[3]=='1'&&Q.n>=+h[2])Q.d=1;keep();if(!k)break}
+build(l);if(gone)MS(gone+' answers went to another browser and are missing here: start the discovery again for a complete list.');
+if(Q.d&&!Q.a&&S[3]=='0'){Q.a=1;keep();await auto(1);go=1}}catch(e){$('i').textContent='Failed: '+e.message+'. Trying again…'}B=0;T=setTimeout(tick,go?0:S[0]=='1'?1500:3e4)}
+function tick(){if(document.hidden)T=setTimeout(tick,3e3);else load()}
 load()</script>

@@ -21,7 +21,6 @@
 #include "scanlog.h"
 #include "wifi_join.h"
 #include "wifilog.h"
-#include "endpoints.h"
 #include "dpname.h"
 #include "dpinfo.h"
 
@@ -38,7 +37,7 @@ extern const char *ota_slots(void);
 extern const char *ota_http_page(void);
 
 #define NCLI 3
-enum { LIST_DP, LIST_SHORT, LIST_WLOG, LIST_CHANGES, LIST_PROBE, LIST_SNIFF };
+enum { LIST_DP, LIST_SCAN, LIST_WLOG, LIST_PROBE, LIST_SNIFF };
 typedef struct {
 	SOCKET  s;
 	uint16_t session;          /* driver session id at accept (ids get reused) */
@@ -284,6 +283,12 @@ static const char HEAD[] = HEAD_S;
 static int sapp(char *b, int n, int max, const char *s){
 	int l=(int)strlen(s); if (n+l < max){ memcpy(b+n,s,l); n+=l; } return n;
 }
+static int uapp(char *b, int n, int max, uint32_t v){
+	char t[10]; int k = 0;
+	do { t[k++] = (char)('0' + v % 10u); v /= 10u; } while (v);
+	while (k && n < max - 1) b[n++] = t[--k];
+	return n;
+}
 static int iapp(char *b, int n, int max, int v){
 	char t[12]; int k=0, neg=v<0;
 	uint32_t u = neg ? 0u-(uint32_t)v : (uint32_t)v, q;
@@ -431,12 +436,15 @@ static int page_status(char *b, int max)
 	n=sapp(b,n,max,"<p>Connected. IP: ");
 	for (i=0;i<4;i++){ n=iapp(b,n,max,gIp[i]); if(i<3) n=sapp(b,n,max,"."); }
 	n=sapp(b,n,max,"</p><p>Stove: ");
-	if (g_link_state == LINK_SCAN) {
+	if (g_link_state == LINK_SCAN || stove_link_scan_paused()) {
 		n=sapp(b,n,max,"discovering datapoints, ");
 		n=iapp(b,n,max,(int)((uint32_t)g_disc_done * 100u / (g_disc_total ? g_disc_total : 1)));
 		n=sapp(b,n,max,"% (found ");
 		n=iapp(b,n,max,(int)g_disc_hits);
 		n=sapp(b,n,max,")");
+		if (stove_link_scan_paused() || !scanlog_room())
+			n=sapp(b,n,max,". Waiting for the browser: open <a href='/datapoints'>All datapoints</a>, it keeps the list");
+		if (g_link_present) { n=sapp(b,n,max,"; "); n=iapp(b,n,max,(int)g_dp_count); n=sapp(b,n,max," datapoints for ESPHome"); }
 	} else if (g_link_present) {
 		n=sapp(b,n,max,"connected, ");
 		n=iapp(b,n,max,(int)g_dp_count);
@@ -519,10 +527,6 @@ static int page_stove_txt(char *b, int max)
    flags: e = offered to ESPHome, n = named by the user, =J30070 = repeats that one.
    Sent in pieces of one buffer each (c->list = next entry). First line:
    "#discovery running;IDs asked;of;user's selection;max. selection;entries". */
-/* LIST_SHORT: "*J30256-30511" stands for rows that only repeat others; the page
-   fills them in by the rule of ep_canon() / ep_value(). */
-#define LIST_WORK 512u         /* rows looked at per piece: keeps the main loop going */
-static int run_end(char *b, int n, int max, uint32_t key){ b[n++]='-'; n=iapp(b,n,max,(int)DP_ID(key)); b[n++]='\n'; return n; }
 #ifndef NO_RESEARCH
 /* /probe.txt[?from=N]: "#running;done;total;entries;area;letters", then per entry
    "index;letter;first ID;last ID;answers;frame as text;frame in hex". With from=
@@ -607,84 +611,101 @@ static int sniff_fill(cli_t *c, char *b, int max)
 }
 
 #endif
+/* one datapoint: "ID;raw;name;shown;flags;lo;hi;div;unit", flags e = in the
+   ESPHome set, n/u/l = own name/unit/limits; then 8 rows for its bits. num = 0:
+   raw is the answer as text (or none). */
+static int dp_row(char *b, int n, int max, uint32_t key, int num, int32_t v, const char *raw)
+{
+	const dpinfo_t *d = dpinfo_find(key);
+	const char *own = dpname_get(key), *ou = dpname_unit(key), *unit = ou ? ou : d ? d->unit : 0, *txt = 0;
+	int32_t lo, hi;
+	int k, dp = stove_find(key), ol = dpname_lim(key, &lo, &hi);
+	int rg = ol || (DP_LETTER(key) == 'B' && dp_range(key, &lo, &hi)), dv = !d ? 0 : d->flags & DPF_CENTI ? 100 : d->flags & DPF_DECI ? 10 : 0;
+	b[n++] = DP_LETTER(key); n=iapp(b,n,max,(int)DP_ID(key)); b[n++]=';';
+	if (num) n=iapp(b,n,max,(int)v);
+	else if (raw) for (k=0;k<12;k++) { char ch=raw[k]; b[n++] = (ch>' ' && ch<0x7F && ch!=';') ? ch : '?'; }
+	b[n++]=';';
+	if (own) n=sapp(b,n,max,own); else if (d) n=sapp(b,n,max,d->name);
+	b[n++]=';';
+	if (num) {
+		if (d && d->opts) txt = dpinfo_text(d, (uint32_t)v);
+		if (txt) n=sapp(b,n,max,txt);
+		else if (d && !(d->flags & DPF_BITS)) {
+			uint32_t a = v < 0 ? 0u-(uint32_t)v : (uint32_t)v;
+			if (v < 0) b[n++]='-';
+			if (dv == 100) { n=iapp(b,n,max,(int)(a/100u)); b[n++]='.'; b[n++]=(char)('0'+a/10u%10u); b[n++]=(char)('0'+a%10u); }
+			else if (dv == 10) { n=iapp(b,n,max,(int)(a/10u)); b[n++]='.'; b[n++]=(char)('0'+a%10u); }
+			else n=iapp(b,n,max,(int)a);
+			if (unit) { b[n++]=' '; n=sapp(b,n,max,unit); }
+		} else if (ou) { n=iapp(b,n,max,(int)v); b[n++]=' '; n=sapp(b,n,max,ou); }
+	}
+	b[n++]=';';
+	if (dp >= 0 && (!d || !(d->flags & DPF_BITS) || stove_bit_on(STOVE_BYTE))) b[n++]='e';
+	if (own) b[n++]='n';
+	if (ou) b[n++]='u';
+	if (ol) b[n++]='l';
+	b[n++]=';'; if (rg) n=iapp(b,n,max,(int)lo);
+	b[n++]=';'; if (rg) n=iapp(b,n,max,(int)hi);
+	b[n++]=';'; if (dv) n=iapp(b,n,max,dv);
+	b[n++]=';'; if (unit) n=sapp(b,n,max,unit);
+	b[n++]='\n';
+	if (d && (d->flags & DPF_BITS)) for (k=0;k<8;k++) {   /* also before the first value: the page shows what is chosen */
+		b[n++] = DP_LETTER(key); n=iapp(b,n,max,(int)DP_ID(key));
+		b[n++]='.'; b[n++]=(char)('0'+k); b[n++]=';'; if (num) b[n++]=(char)('0'+((uint32_t)v>>k&1u)); b[n++]=';';
+		n=sapp(b,n,max,d->opts[k].text); n=sapp(b,n,max, !num ? ";;" : (uint32_t)v>>k&1u ? ";on;" : ";off;"); if (dp >= 0 && stove_bit_on(k)) b[n++]='e'; b[n++]='b'; b[n++]='\n';
+	}
+	return n;
+}
+
+/* LIST_DP (/datapoints.txt): the ESPHome set with its live values, then the
+   text answers of the identity letters. LIST_SCAN (/scan.txt?from=seq): the
+   discovery's answers from seq on (scanlog.h), for the page to keep. */
 static int list_fill(cli_t *c)
 {
 	char *b = c->buf;
 	int max = sizeof(c->buf), n = 0;
-	uint32_t cnt = scanlog_count(), tn = textlog_count(), end = (uint32_t)c->list + LIST_WORK;
-	uint32_t run = 0;                         /* last key of the open range of repeats */
+	uint32_t cnt = g_dp_count, tn = textlog_count();
 	if (c->lkind == LIST_WLOG) return wifilog_fill(b, max, &c->list);
-	if (c->lkind == LIST_CHANGES) return ep_changes_fill(b, max, &c->list);
 #ifndef NO_RESEARCH
 	if (c->lkind == LIST_PROBE) return probe_fill(c, b, max);
 	if (c->lkind == LIST_SNIFF) return sniff_fill(c, b, max);
 #endif
-	if (c->list == 0 || c->lhead) {
+	if (c->lhead) {
 		c->lhead = 0;
-		n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nConnection:close\r\n\r\n#");
-		n=iapp(b,n,max,g_link_state==LINK_SCAN); b[n++]=';';
-		n=iapp(b,n,max,g_disc_done); b[n++]=';';
-		n=iapp(b,n,max,g_disc_total); b[n++]=';';
-		n=iapp(b,n,max,stove_user_set()); b[n++]=';';
-		n=iapp(b,n,max,DP_MAX); b[n++]=';';
-		n=iapp(b,n,max,(int)(cnt + tn)); b[n++]='\n';
-	}
-	for (; (uint32_t)c->list < cnt && n < max-160 && (uint32_t)c->list < end; c->list++) {
-		const scanent_t ent = scanlog_get((uint32_t)c->list), *e = &ent;
-		const dpinfo_t *d = dpinfo_find(e->key);
-		const char *txt = 0;
-		uint32_t v = 0;
-		const char *own = dpname_get(e->key);
-		uint32_t canon = ep_canon(e->key);
-		int k, num = ep_value(e, &v), dp = stove_find(e->key);
-		if (c->lkind == LIST_SHORT && canon != e->key && num && !own && !d && dp < 0) {
-			if (run && e->key == run + 1u) { run++; continue; }
-			if (run) n = run_end(b,n,max,run);
-			b[n++]='*'; b[n++]=DP_LETTER(e->key); n=iapp(b,n,max,(int)DP_ID(e->key));
-			run = e->key;
-			continue;
-		}
-		if (run) { n = run_end(b,n,max,run); run = 0; }
-		if (d && (d->flags & DPF_BITS) && n > max-700) break;   /* 9 rows: next piece */
-		b[n++] = DP_LETTER(e->key);
-		n=iapp(b,n,max,(int)DP_ID(e->key)); b[n++]=';';
-		if (num) n=iapp(b,n,max,(int)v);
-		else for (k=0;k<12;k++) { char ch=e->val[k]; b[n++] = (ch>' ' && ch<0x7F && ch!=';') ? ch : '?'; }
-		b[n++]=';';
-		if (own) n=sapp(b,n,max,own);
-		else if (d) n=sapp(b,n,max,d->name);
-		b[n++]=';';
-		if (d) {
-			if (num && d->opts) txt = dpinfo_text(d, v);
-			if (txt) n=sapp(b,n,max,txt);
-			else if (num) {
-				if (d->flags & DPF_CENTI) { uint32_t a = (int32_t)v < 0 ? 0u-v : v; if (a != v) b[n++]='-'; n=iapp(b,n,max,(int)(a/100u)); b[n++]='.'; b[n++]=(char)('0'+a/10u%10u); b[n++]=(char)('0'+a%10u); }
-				else if (d->flags & DPF_DECI) { n=iapp(b,n,max,(int)(v/10u)); b[n++]='.'; b[n++]=(char)('0'+v%10u); }   /* never negative */
-				else n=iapp(b,n,max,(int)v);
-				if (d->unit) { b[n++]=' '; n=sapp(b,n,max,d->unit); }
-			}
-		}
-		b[n++]=';';
-		if (dp >= 0 && (!d || !(d->flags & DPF_BITS) || stove_bit_on(STOVE_BYTE))) b[n++]='e';
-		if (own) b[n++]='n';
-		if (canon != e->key) { b[n++]='='; b[n++]=DP_LETTER(canon); n=iapp(b,n,max,(int)DP_ID(canon)); }
-		{
-			int32_t lo, hi;
-			int rg = DP_LETTER(e->key) == 'B' && dp_range(e->key, &lo, &hi), dv = !d ? 0 : d->flags & DPF_CENTI ? 100 : d->flags & DPF_DECI ? 10 : 0;
-			if (rg || dv) {
-				b[n++]=';'; if (rg) n=iapp(b,n,max,(int)lo);
-				b[n++]=';'; if (rg) n=iapp(b,n,max,(int)hi);
-				if (dv) { b[n++]=';'; n=iapp(b,n,max,dv); }
-			}
-		}
-		b[n++]='\n';
-		if (d && num && (d->flags & DPF_BITS)) for (k=0;k<8;k++) {
-			b[n++] = DP_LETTER(e->key); n=iapp(b,n,max,(int)DP_ID(e->key));
-			b[n++]='.'; b[n++]=(char)('0'+k); b[n++]=';'; b[n++]=(char)('0'+(v>>k&1u)); b[n++]=';';
-			n=sapp(b,n,max,d->opts[k].text); n=sapp(b,n,max, v>>k&1u ? ";on;" : ";off;"); if (dp >= 0 && stove_bit_on(k)) b[n++]='e'; b[n++]='b'; b[n++]='\n';
+		n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nCache-Control:no-store\r\nConnection:close\r\n\r\n#");
+		if (c->lkind == LIST_SCAN) {
+			n=uapp(b,n,max,scanlog_gen()); b[n++]=';';
+			n=iapp(b,n,max,(int)scanlog_first()); b[n++]=';';
+			n=iapp(b,n,max,(int)scanlog_next()); b[n++]=';';
+			n=iapp(b,n,max,scanlog_done()); b[n++]='\n';
+		} else {
+			n=iapp(b,n,max,g_link_state==LINK_SCAN || stove_link_scan_paused()); b[n++]=';';
+			n=iapp(b,n,max,g_disc_done); b[n++]=';';
+			n=iapp(b,n,max,g_disc_total); b[n++]=';';
+			n=iapp(b,n,max,stove_user_set()); b[n++]=';';
+			n=iapp(b,n,max,DP_MAX); b[n++]=';';
+			n=iapp(b,n,max,(int)(cnt + tn)); b[n++]=';';
+			n=uapp(b,n,max,scanlog_gen()); b[n++]=';';
+			n=iapp(b,n,max,stove_link_scan_paused() || !scanlog_room()); b[n++]=';';
+			n=iapp(b,n,max,stove_link_board() == BOARD_CLIMA600); b[n++]=';';   /* the page's choice rule */
+			n=iapp(b,n,max,scanlog_done()); b[n++]='\n';
 		}
 	}
-	if (run) n = run_end(b,n,max,run);
+	if (c->lkind == LIST_SCAN) {
+		scanent_t e;
+		while (n < max-700 && scanlog_get((uint32_t)c->list, &e)) {
+			int32_t v; int num = stove_decode(e.key, e.val, &v);
+			n = dp_row(b, n, max, e.key, num, v, e.val);
+			c->list++;
+		}
+		c->list = -1;                              /* one piece: the page asks again */
+		if (!n) b[n++]='\n';
+		return n;
+	}
+	for (; (uint32_t)c->list < cnt && n < max-700; c->list++) {
+		const dp_t *d = &g_dp[c->list];
+		n = dp_row(b, n, max, d->key, d->valid, d->val, 0);
+	}
 	/* then the text answers of the identity letters (textlog.h): key;text;;; */
 	for (; (uint32_t)c->list >= cnt && (uint32_t)c->list < cnt + tn && n < max-40; c->list++) {
 		scanent_t t = textlog_get((uint32_t)c->list - cnt);
@@ -708,7 +729,7 @@ static const char *op_text(int q)
 	       RESP("409 Conflict", "Not possible: unknown ID, or a discovery is running");
 }
 
-/* POST /dp-write "B20039 12" (raw value), POST /dp-name "J30070 name" and POST /dp-select "+J30070-B20005..." or "auto" */
+/* POST /dp-write "B20039 12" (raw value), POST /dp-meta "J30070;name;unit;lo;hi" and POST /dp-select "+J30070-B20005..." ('*' first: chosen automatically) */
 static int dp_edit(cli_t *c, int he, int name)
 {
 	const char *pw, *b = c->buf + he, *r;
@@ -735,18 +756,27 @@ static int dp_edit(cli_t *c, int he, int name)
 			} else r = op_text(q);
 		}
 	}
-	else if (name) {
-		if (cl < 7 || b[6] != ' ' || !stove_parse_key(b, &key)) r = 0;
-		else {
-			k = dpname_set(key, b + 7, cl - 7);
-			if (!k) esphome_renamed();
-			r = !k ? RESP("200 OK", "Name saved") : k == -2 ? RESP("409 Conflict", "All 128 places for names are used") :
-			    RESP("400 Bad Request", "Not saved: at most 32 characters (umlauts count twice), no ;");
+	else if (name) {                               /* "J30070;name;unit;lo;hi", lo and hi empty = table limits */
+		const char *f[5]; int fl[5], q = 0, x; int32_t lv[2] = { 0, 0 };
+		int st = 0;
+		for (x = 0; x <= cl; x++) if (x == cl || b[x] == ';') { if (q < 5) { f[q] = b + st; fl[q] = x - st; } q++; st = x + 1; }
+		r = 0;
+		if (q == 5 && fl[0] == 6 && stove_parse_key(f[0], &key) && stove_find(key) >= 0 && (fl[3] > 0) == (fl[4] > 0)) {
+			for (x = 0; x < 2; x++) {
+				const char *t = f[3 + x]; int m = fl[3 + x], y = 0, neg = m && t[0] == '-';
+				for (y = neg; y < m && t[y] >= '0' && t[y] <= '9' && y < 7; y++) lv[x] = lv[x] * 10 + (t[y] - '0');
+				if (y != m || (m && m == neg)) q = 0;
+				if (neg) lv[x] = -lv[x];
+			}
+			if (q) {
+				k = dpname_set_meta(key, f[1], fl[1], f[2], fl[2], fl[3] > 0, lv[0], lv[1]);
+				if (!k) esphome_renamed();
+				r = !k ? RESP("200 OK", "Saved. Home Assistant reconnects.") : k == -2 ? RESP("409 Conflict", "All 128 places are used") :
+				    RESP("400 Bad Request", "Not saved: name at most 32, unit at most 10 characters (umlauts count twice), no ;, lowest limit first");
+			}
 		}
-		if (!r) r = RESP("400 Bad Request", "Bad request");
-	} else if (cl == 4 && !strncmp(b, "auto", 4))
-		r = stove_link_autoselect() ? RESP("200 OK", "Chosen automatically") : RESP("409 Conflict", "Not now: wait for the discovery");
-	else {
+		if (!r) r = RESP("400 Bad Request", "Not saved: only for datapoints in the ESPHome set");
+	} else {
 		k = stove_select(b, cl);
 		r = !k ? RESP("200 OK", "Selection saved. Home Assistant reconnects.") :
 		    k == -2 ? RESP("409 Conflict", "Not saved: more than 128 endpoints") :
@@ -1048,15 +1078,15 @@ static void handle_request(cli_t *c)
 		n = page_status(c->buf, sizeof(c->buf));
 	} else if (!strncmp(c->buf, "GET /stove.txt", 14)) {
 		n = page_stove_txt(c->buf, sizeof(c->buf));
-	} else if (!strncmp(c->buf, "GET /datapoints.txt?short", 25)) {
-		c->list = 0; c->lkind = LIST_SHORT; c->lhead = 1;
-		if (!strncmp(c->buf + 25, "&from=", 6)) {      /* go on at this entry */
-			const char *p = c->buf + 31;
-			while (*p >= '0' && *p <= '9' && c->list < 100000) c->list = c->list * 10 + (*p++ - '0');
-		}
+	} else if (!strncmp(c->buf, "GET /scan.txt?from=", 19)) {   /* also frees what is before */
+		const char *p = c->buf + 19;
+		c->list = 0; c->lkind = LIST_SCAN; c->lhead = 1;
+		while (*p >= '0' && *p <= '9' && c->list < 100000) c->list = c->list * 10 + (*p++ - '0');
+		scanlog_ack((uint32_t)c->list, gNow);
+		if ((uint32_t)c->list < scanlog_first()) c->list = (int32_t)scanlog_first();
 		n = list_fill(c);
 	} else if (!strncmp(c->buf, "GET /datapoints.txt", 19)) {
-		c->list = 0;
+		c->list = 0; c->lkind = LIST_DP; c->lhead = 1;
 		n = list_fill(c);
 #ifndef NO_RESEARCH
 	} else if (!strncmp(c->buf, "GET /sniff.txt", 14)) {
@@ -1104,9 +1134,6 @@ static void handle_request(cli_t *c)
 		             : (k = ln > 0 ? stove_link_probe(l, ln, rg[0], rg[1]) : stove_link_probe(PROBE_DEFAULT, sizeof(PROBE_DEFAULT) - 1, rg[0], rg[1])) > 0 ? RESP("200 OK", "Probe started")
 		             : k < 0 ? RESP("400 Bad Request", "Letters: only " PROBE_ALLOWED " (B and J write); range: from-to, at most 5000 IDs") : RESP("409 Conflict", "Busy: discovery, probe or upload running"));
 #endif
-	} else if (!strncmp(c->buf, "GET /changes.txt", 16)) {
-		c->list = 0; c->lkind = LIST_CHANGES;
-		n = list_fill(c);
 	} else if (!strncmp(c->buf, "GET /datapoints", 15)) {
 		tx_start_p(c, PAGE_DATAPOINTS, sizeof(PAGE_DATAPOINTS) - 1);
 		return;
@@ -1120,7 +1147,7 @@ static void handle_request(cli_t *c)
 		n=iapp(c->buf,n,sizeof(c->buf),st); c->buf[n++]=';'; n=iapp(c->buf,n,sizeof(c->buf),(int)v);
 	} else if (!gAp && !strncmp(c->buf, "POST /dp-write ", 15)) {
 		n = dp_edit(c, he, 2);
-	} else if (!gAp && !strncmp(c->buf, "POST /dp-name ", 14)) {
+	} else if (!gAp && !strncmp(c->buf, "POST /dp-meta ", 14)) {
 		n = dp_edit(c, he, 1);
 	} else if (!gAp && !strncmp(c->buf, "POST /dp-select ", 16)) {
 		n = dp_edit(c, he, 0);

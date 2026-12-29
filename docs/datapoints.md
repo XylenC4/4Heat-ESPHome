@@ -46,20 +46,30 @@ Like the original module, nothing about the stove is hardcoded.
    - `A20000`–`21999`
    - `I20000`–`21999`, `30000`–`30999`, `40000`–`40999`, `50000`–`50999`
    - `10000`–`10999` with each identity letter `C`/`E`/`G`/`R`/`T`
-3. Every ID that answers is listed on `/datapoints` with its name (if known) and
-   value. The table fills as the data arrive, also during the discovery.
+3. Every ID that answers goes to the `/datapoints` page, which keeps the list
+   in the browser (localStorage). The module keeps no list of its own: it only
+   needs one for the first setup, and the chosen set is all it stores.
 
+- The module holds 32 answers in RAM until the page has taken them. While that
+  buffer is full the discovery waits; without the page for 2 minutes it pauses
+  (Home Assistant values are read meanwhile) and goes on when the page is open
+  again. The status page then says it is waiting for the browser. **Keep the
+  page open until the discovery is complete.**
+- Answers that one browser has taken are not sent to another. With several
+  browsers open, start the discovery again for a complete list in one of them.
+- When the discovery is complete and you have not chosen yourself, the page
+  makes the automatic choice: known IDs first, then unknown read-only values,
+  then unknown settings, up to 128; IDs that only repeat another one are left
+  out. On a board that is only read ([Clima600](clima600.md)) unknown settings
+  and unknown values that are 0 are left out too.
 - Answers to the identity letters (`D`/`F`/`H`/`S`/`U`) are text, kept in their
-  own list at the end (up to 31; a text repeated by the same letter only once)
-  and never offered to Home Assistant.
-- IDs that only repeat another one are left out.
-- On a board that is only read ([Clima600](clima600.md)), so are unnamed settings
-  and unnamed values that are 0 and never changed.
+  own list (up to 31; a text repeated by the same letter only once) and never
+  offered to Home Assistant.
 - The set is remembered in flash with the board identity (also over a firmware
   upload), so after a power cycle it is polled straight away (values unknown
   until the stove answers).
 - A different board (new identity, or most stored IDs no longer answering) is
-  rediscovered and replaces the set.
+  rediscovered; the page then chooses again.
 - A silent stove only marks the values unknown.
 - *Rediscover stove datapoints* on the status page starts a new discovery.
 
@@ -69,37 +79,33 @@ Like the original module, nothing about the stove is hardcoded.
 > known table do not all fit it: temperatures that change while it heats are at
 > J30070–J30073, while J30005, J30006 and J30017 stay 0.
 
-## Watching all endpoints
-
-After each round of Home Assistant values the module reads the next 64 of the
-other endpoints (`app/endpoints.c`). For each endpoint that changed it keeps:
-
-- the last 5 different values,
-- how often each was seen and since when,
-- the number of changes.
-
-Kept in RAM: it survives restarts and uploads, not a power cut (218 values in
-total). Boards that repeat their read-only values under several IDs are
-recognised; only the first of the repeats is read.
-
 ## The `/datapoints` page
 
 ### Filters
 
 Every column has a filter (▾ in its heading): text it contains, and the values to
 show. The ID column also filters by type: parameters, sensors, outputs, unknown
-values and repeats.
+values and repeats. The page shows the list kept in this browser, with the live
+values of the ESPHome set over it.
 
-### Your own names and selection
+### Your own selection, names, units and limits
 
-- Name an endpoint (128 names, 32 bytes each).
-- Choose which ones are offered to ESPHome (1 to 128). The box beside *ESP*
+- Choose which endpoints are offered to ESPHome (1 to 128). The box beside *ESP*
   selects all rows of the current view, as many as ESPHome can take (the page
   says if some were left out), or deselects everything.
+- *Automatic selection* makes the automatic choice again from the list in this
+  browser.
+- For endpoints in the ESPHome set, click the name to give it your own **name**
+  (32 bytes), **unit** (10 bytes) and **limits** (lowest and highest raw value,
+  both or none). Empty fields keep what the table has. Home Assistant shows
+  them, and its controls and the pencil icon accept only values within your
+  limits. 128 entries; when they are all used, those of endpoints no longer in
+  the set are reused.
 - Chosen or named endpoints are enabled in Home Assistant by default.
-- *Automatic selection* goes back to the default choice.
 
-Both are kept in flash. Home Assistant is disconnected briefly to read the new list.
+All of this is kept in flash (`POST /dp-select`, `POST /dp-meta`). Home
+Assistant is disconnected briefly to read the new list. Names saved by 1.16 and
+older are kept.
 
 ### Read and write single values
 
@@ -107,16 +113,18 @@ Both are kept in flash. Home Assistant is disconnected briefly to read the new l
 - The **pencil** icon (settings `B…` only) shows the allowed range, asks for
   confirmation, and reads the value back.
 
-The module refuses values outside a known range; for the Clima600 that is the
-stricter one of its display and its manual. Settings without a known range can be
-written too, after a warning.
+The module refuses values outside a known range (your own limits first); for
+the Clima600 that is the stricter one of its display and its manual. Settings
+without a known range can be written too, after a warning. A setting that is not
+in the ESPHome set is read first and written only if the controller answers.
 
 Tested on a Clima600 with positive values, which read back as written. Negative
 values, and whether a written value survives a power cut, are not tested yet.
 
 ### Save and restore all settings
 
-- **Save** reads every setting (`B…`) fresh from the controller into a text file.
+- **Save** reads every setting (`B…`) fresh from the controller into a text file
+  (needs a complete discovery in this browser).
 - **Restore** accepts only a complete file from a controller with the same
   product code, lists the settings that differ, and writes the ticked ones one by
   one, each read back. Values outside a known range are left out.
