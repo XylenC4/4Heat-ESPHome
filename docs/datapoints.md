@@ -157,12 +157,12 @@ values of the ESPHome set over it.
 
 All of this is kept in flash (`POST /dp-select`, `POST /dp-meta`). A new
 selection, name, unit, limits or bitwise disconnect Home Assistant briefly so
-it reads the new list; a new interval does not. Names saved by 1.16 and older are kept.
+it reads the new list; a new interval does not.
 
 ### Polling
 
 The ESPHome set is asked for in rounds, with 2 s between them. Without an
-update interval a datapoint is asked in every round, as before 1.19: about
+update interval a datapoint is asked in every round: about
 every 2–3 s with a handful of datapoints. With one, it is asked only when that
 many seconds have passed since its last answer, and Home Assistant keeps the
 last value meanwhile. A round in which nothing is due sends nothing.

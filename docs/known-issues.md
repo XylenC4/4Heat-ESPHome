@@ -58,6 +58,5 @@
 | controllers other than the Clima600 | only in simulation |
 | update intervals per datapoint | only in simulation |
 | bitwise datapoints other than J30016, more than one bitwise datapoint | only in simulation and in Firefox against it |
-| probe and listen data kept in the browser (since 1.19) | only in simulation and in Firefox against it |
-| 116 KB slots (1.18): going back with 5 presses | only in an emulator; uploads into both slots worked on the module (1.18.1 into BOOT1, 1.19.0 into BOOT0) |
-| from 1.15 or older straight to 1.18 | not at all |
+| probe and listen data kept in the browser | only in simulation and in Firefox against it |
+| going back with 5 presses | only in an emulator; uploads into both slots worked on the module |

@@ -143,7 +143,7 @@ are inputs without pulls, the same as nothing being connected.
 Every 10 s, also while it sleeps, the ESP32 reads over SWD
 whether the firmware runs, its Wi-Fi state and IP, the link check, the reset
 cause, the reason the firmware gave for its last restart and the slot it runs
-in (firmware 1.12.2 and later), and the green and red LEDs (green = Home
+in, and the green and red LEDs (green = Home
 Assistant connected, red = no answer from the controller), without stopping the module. A line goes to its
 own flash when something changed, else every 10 min (`tools/connlog.py`, about
 5 nights). `http://192.168.4.1/` shows it as a table with a summary; times

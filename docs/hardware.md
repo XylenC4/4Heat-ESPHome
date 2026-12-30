@@ -56,14 +56,3 @@ flash. Wiring a programmer or an ESP32, flashing and debugging:
 | `0x3ED00` | text answers of the last discovery (two rows) |
 | `0x3EF00` | ESPHome API encryption key, web interface switch, paired with Home Assistant |
 | `0x3F000` | reserved (EEPROM emulation area set in the NVM user row; not erasable by the app) |
-
-Earlier layouts, told apart by the bootloader's mark (`flash_map.h`):
-
-| Versions | BOOT0 | BOOT1 | Names | Discovery list |
-|----------|-------|-------|-------|----------------|
-| up to 1.15 | 95 KB | `0x1BC00`, 95 KB | `0x19C00` | 42 KB at `0x33800` |
-| 1.16, 1.17 | 103 KB | `0x1BC00`, 103 KB | `0x35800` | 26 KB at `0x37800` (1.17: in the browser) |
-| 1.18 | 116 KB | `0x1F000`, 116 KB | `0x3C000` | in the browser |
-
-The firmware takes the slots from the bootloader there, so it runs and updates
-under each of them; see [Firmware update](firmware-update.md#to-the-116-kb-slots-118).
