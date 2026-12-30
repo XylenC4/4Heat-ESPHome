@@ -8,7 +8,11 @@ python3 "$(dirname "$0")/tools/mkpages.py"   # app/www -> app/pages.h (gzip)
 rm -rf "$OUT"; mkdir -p "$OUT"
 
 CC=arm-none-eabi-gcc
+# --specs=nano.specs: newlib's nano profile (libg_nano.a) — the same string/memory
+# functions in smaller bodies. The image links no stdio, malloc or locale, so
+# nothing the nano profile leaves out is referenced.
 CFLAGS="-mcpu=cortex-m0plus -mthumb -Os -g -ffreestanding -fno-common \
+ --specs=nano.specs \
  -ffunction-sections -fdata-sections -Wall -Wno-unused \
  -DCONF_WINC_USE_SPI \
  -I$VEND -I$VEND/driver/source -I$VEND/socket/source -I$VEND/spi_flash/source \

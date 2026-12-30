@@ -28,8 +28,10 @@ static inline void pb_fixed32(pbuf *b, uint32_t field, uint32_t v){
 	pb_tag(b, field, PB_WT_32BIT);
 	pb_u8(b, v&0xff); pb_u8(b, (v>>8)&0xff); pb_u8(b, (v>>16)&0xff); pb_u8(b, (v>>24)&0xff);
 }
-static inline void pb_float(pbuf *b, uint32_t field, float f){
-	union { float f; uint32_t u; } u; u.f=f; pb_fixed32(b, field, u.u);
+/* float fields travel as IEEE-754 bits: esphome_api.c builds them with its
+   own bit-exact converters, so no soft-float library code is linked at all */
+static inline void pb_float(pbuf *b, uint32_t field, uint32_t bits){
+	pb_fixed32(b, field, bits);
 }
 static inline void pb_varint_field(pbuf *b, uint32_t field, uint32_t v){
 	pb_tag(b, field, PB_WT_VARINT); pb_varint(b, v);
@@ -44,7 +46,7 @@ static inline void pb_string(pbuf *b, uint32_t field, const char *s){
 static inline void pb_opt_varint(pbuf *b, uint32_t field, uint32_t v){ if (v) pb_varint_field(b, field, v); }
 static inline void pb_opt_bool(pbuf *b, uint32_t field, int v){ if (v) pb_varint_field(b, field, 1); }
 static inline void pb_opt_string(pbuf *b, uint32_t field, const char *s){ if (s && s[0]) pb_string(b, field, s); }
-static inline void pb_opt_float(pbuf *b, uint32_t field, float f){ if (f!=0.0f) pb_float(b, field, f); }
+static inline void pb_opt_float(pbuf *b, uint32_t field, uint32_t bits){ if (bits) pb_float(b, field, bits); }
 
 /* ---- decoder ---- */
 typedef struct { const uint8_t *p; const uint8_t *end; } pbrd;

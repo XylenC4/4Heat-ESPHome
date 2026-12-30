@@ -129,13 +129,29 @@ static void tx_start_p(cli_t *c, const char *p, int n){
 static void tx_start(cli_t *c, int n){ tx_start_p(c, c->buf, n); }
 static void cli_free(cli_t *c){ c->used=0; }
 
+/* Case-insensitive ASCII "not equal" over n bytes (1 = differ, 0 = equal) —
+   the only case-folding in the image, so strncasecmp and the ctype table it
+   pulls in (337 B) are not worth it.  The names are literals without NULs and
+   the caller keeps every compared byte in bounds, so stopping at the first
+   difference decides exactly what strncasecmp's zero/nonzero result would. */
+static int ci_ne(const char *a, const char *b, int n)
+{
+	for (; n; a++, b++, n--) {
+		char x = *a, y = *b;
+		if (x >= 'A' && x <= 'Z') x += ' ';
+		if (y >= 'A' && y <= 'Z') y += ' ';
+		if (x != y) return 1;
+	}
+	return 0;
+}
+
 /* Value of a request header in b[0..n) (trimmed); returns its length, 0 if absent. */
 static int hdr_str(const char *b, int n, const char *name, const char **val)
 {
 	int nl = (int)strlen(name), i, e;
 	*val = b;
 	for (i = 1; i + nl < n; i++) {
-		if (b[i-1] != '\n' || b[i+nl] != ':' || strncasecmp(b+i, name, nl)) continue;
+		if (b[i-1] != '\n' || b[i+nl] != ':' || ci_ne(b+i, name, nl)) continue;
 		i += nl + 1;
 		while (i < n && b[i] == ' ') i++;
 		for (e = i; e < n && b[e] != '\r' && b[e] != '\n'; e++) { }
@@ -226,7 +242,7 @@ static int hdr_int(const char *b, int n, const char *name)
 {
 	int nl = (int)strlen(name), i, v;
 	for (i = 0; i + nl < n; i++) {
-		if (!strncasecmp(b+i, name, nl)) {
+		if (!ci_ne(b+i, name, nl)) {
 			i += nl; while (i<n && (b[i]==' '||b[i]==':')) i++;
 			v = 0; while (i<n && b[i]>='0'&&b[i]<='9'){ v=v*10+(b[i]-'0'); i++; }
 			return v;
