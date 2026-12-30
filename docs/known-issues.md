@@ -6,7 +6,7 @@
 
 - **The password is only as private as the network.** The pages are plain HTTP,
   so the password and the session cookie travel unencrypted. SWD access
-  (including the [ESP32 bridge](esp32-swd-bridge.md)) bypasses it.
+  (with any programmer or the [ESP32 bridge](swd-debugging.md#esp32-swd-bridge-swd-over-wi-fi)) bypasses it.
 - **Without [encryption](home-assistant.md#encryption) the Home Assistant API
   (port 6053) has no password**: whoever reaches it sees the selected values,
   can write the settings Home Assistant may write, and can turn the web server
@@ -18,7 +18,7 @@
 ## Wi-Fi
 
 - **Wi-Fi chip degrades after a connection flood while the core is stopped**
-  (see the [halt table](esp32-swd-bridge.md#while-a-debugger-is-connected);
+  (see the [halt table](swd-debugging.md#while-a-debugger-is-connected);
   measured with a test build that stalls the main loop). Two forms:
   - 45 s with new connections every 2 s: the chip refuses every command. The
     link check notices and the module was back ~25 s after the stall (~2 min

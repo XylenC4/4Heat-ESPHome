@@ -51,6 +51,6 @@ password stored by 1.13 (in plain text) is still accepted.
 - **Setup hotspot:** double-press reset. The hotspot's login page links to
   *Firmware update*, where a new password can be set without the old one.
 - **Over SWD:** erasing the row `0x3E800`–`0x3E8FF` clears the password, and the
-  module starts with the first-start page again. With the
-  [ESP32 SWD bridge](esp32-swd-bridge.md): `POST /flash?addr=0x3E800` with 256
-  bytes of `0xFF`. Tested on the module.
+  module starts with the first-start page again, see
+  [Common tasks](swd-debugging.md#common-tasks) (tested on the module with
+  the ESP32 bridge).

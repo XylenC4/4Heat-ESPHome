@@ -18,21 +18,23 @@ tools/fetch_driver.sh          # fetch the ATWINC host driver (Arduino WiFi101) 
 The first install needs an SWD programmer; after that, updates go over Wi-Fi
 (see [Firmware update](firmware-update.md)).
 
-Any SWD programmer works. The included `tools/` use an ESP32 running
-MicroPython as a bit-banged SWD host (see `tools/samd_flash.py`). Write:
+Any SWD programmer works; the `tools/` in this repo can also use an ESP32 as
+the programmer, which is only a convenience. Wiring and commands for both:
+[SWD debugging](swd-debugging.md). Write:
 
 | File | Address |
 |------|---------|
 | `images/boot.bin` | `0x00000` |
 | `build/fw.bin` | `0x02000` |
 
-The SWD pins are on the debug header P2, see [Hardware](hardware.md).
+The SWD pins are on the debug header P2, see [Hardware](hardware.md#debug-header-p2).
 
 > ⚠️ Flashing replaces whatever is on the module. Make a full backup of the
 > module's flash first if you want to be able to go back.
 
 If the module last ran from BOOT1, it keeps doing so: after writing the app
-over SWD, also erase `0x3EA00`–`0x3EBFF` (the slot record), then BOOT0 starts.
+over SWD, also erase `0x3EA00`–`0x3EBFF` (the slot record), then BOOT0 starts
+(see [Common tasks](swd-debugging.md#common-tasks)).
 
 ### Updating from 1.10.4 or older
 

@@ -27,12 +27,14 @@ simulated board configured via `POST /stove-sim`; never ship it.
 
 ## Debugging recipes
 
-Recipes used while debugging the firmware over Wi-Fi (OpenOCD + GDB through
-the [ESP32 SWD bridge](esp32-swd-bridge.md#gdb-through-openocd)). `build/fw.elf` must match the firmware on the module.
+Recipes used while debugging the firmware with OpenOCD + GDB, through any SWD
+programmer or over Wi-Fi through the ESP32 bridge
+([SWD debugging](swd-debugging.md#gdb-through-openocd)). `build/fw.elf` must match the firmware on the module.
 
 - **Debug mailbox** at `0x20007C00` (`app/dbg.h`): magic, state (5 = STA
   with IP, 3 = setup AP, 4 = connecting), loop tick, last log text at
-  `+0x34`, link check at `+0x94`. Readable while the firmware runs:
+  `+0x34`, link check at `+0x94`. Readable while the firmware runs: in
+  OpenOCD `mdb 0x20007C00 0x98`, or through the ESP32 bridge
   `curl -o mb.bin "http://192.168.4.1/read?key=4Heat&addr=0x20007C00&len=0x98"`.
 - **Force a Wi-Fi link drop** (tests the reconnect path): stop at a safe
   point outside the Wi-Fi driver, then send the driver's disconnect request.

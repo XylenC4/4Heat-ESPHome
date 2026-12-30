@@ -48,7 +48,7 @@ All topics are in the **[wiki](docs/README.md)**:
 | Using the module | The controller | Hardware and development |
 |------------------|----------------|--------------------------|
 | [Getting started](docs/getting-started.md) | [Datapoints](docs/datapoints.md) | [Hardware](docs/hardware.md) |
-| [Login and password](docs/login-and-password.md) | [Clima600](docs/clima600.md) | [ESP32 SWD bridge](docs/esp32-swd-bridge.md) |
+| [Login and password](docs/login-and-password.md) | [Clima600](docs/clima600.md) | [SWD debugging](docs/swd-debugging.md) |
 | [Wi-Fi](docs/wifi.md) | [Research tools](docs/research-tools.md) | [Development notes](docs/development.md) |
 | [Firmware update](docs/firmware-update.md) | | [Known issues](docs/known-issues.md) |
 | [Status page and LEDs](docs/status-and-leds.md) | | |

@@ -60,8 +60,8 @@ the bigger slots need its new version, written over SWD. In this order:
    slot, moves the endpoint names and discovers the datapoints again (the list
    has a new format; Home Assistant keeps its entities).
 2. Write the new bootloader (`images/boot.bin` from `./build_boot.sh`) to
-   `0x0` over SWD, e.g. with the [ESP32 bridge](esp32-swd-bridge.md):
-   `POST /flash?addr=0x0`. Read it back before resetting.
+   `0x0` over SWD ([SWD debugging](swd-debugging.md#common-tasks)). Read it
+   back before resetting.
 3. Upload the full build (`./build.sh`, with probe and listen) over Wi-Fi.
 
 In any mix the update keeps working: with the old bootloader 1.16 accepts
@@ -87,9 +87,9 @@ BOOT1 covers the old place of the names, so the order matters:
 2. Upload 1.18 once more, so that it runs in **BOOT0**. `/stove.txt` shows
    `boot=0`.
 3. Only then write the new bootloader (`images/boot.bin` from
-   `./build_boot.sh`) to `0x0` over SWD, e.g. with the
-   [ESP32 bridge](esp32-swd-bridge.md): `POST /flash?addr=0x0`. Read it back
-   before resetting. It starts 1.18 in BOOT0.
+   `./build_boot.sh`) to `0x0` over SWD
+   ([SWD debugging](swd-debugging.md#common-tasks)). Read it back before
+   resetting. It starts 1.18 in BOOT0.
 4. From now on uploads may be up to 116 KB. The first one goes to the new
    BOOT1; until then 5 presses of the reset button do not go back (the old
    BOOT1 is no longer where the bootloader looks).
@@ -97,7 +97,7 @@ BOOT1 covers the old place of the names, so the order matters:
 Under the 1.16 bootloader 1.18 accepts only files up to 103 KB, and `mkota.py`
 says when a build is bigger. From 1.12–1.15 (95 KB slots) do steps 1 and 2
 with `EXTRA=-DNO_RESEARCH ./build.sh` (about 92 KB), and upload the full build
-after step 3; this way is not tested yet. With the ESP32 bridge, steps 1 and 2 can also be
+after step 3; this way is not tested yet. Over SWD, steps 1 and 2 can also be
 one write of `build/fw_a.bin` to `0x2000`.
 
 Updating from 1.10.4 or older needs both files written over SWD, see

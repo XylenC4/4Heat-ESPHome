@@ -26,7 +26,7 @@ Everything about the firmware, one topic per page. New here? Start with
 
 | Page | What it covers |
 |------|----------------|
-| [Hardware](hardware.md) | board, debug header P2, wiring an ESP32, flash map |
-| [ESP32 SWD bridge](esp32-swd-bridge.md) | SWD over Wi-Fi with an ESP32 inside the case, HTTP API, GDB |
+| [Hardware](hardware.md) | board, debug header P2, flash map |
+| [SWD debugging](swd-debugging.md) | flashing and debugging with any SWD programmer or an ESP32; SWD over Wi-Fi with an ESP32 inside the case, HTTP API, GDB |
 | [Development notes](development.md) | source layout, test build, debugging recipes |
 | [Known issues](known-issues.md) | what is known not to work, or not tested yet |

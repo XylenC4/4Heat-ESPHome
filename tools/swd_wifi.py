@@ -40,7 +40,7 @@
 # During the window, TCP port 4441 serves CMSIS-DAP for OpenOCD's
 # "cmsis-dap backend tcp" (cmsis_dap.py), so OpenOCD + GDB can debug the
 # module through the ESP32. It needs an OpenOCD built after 0.12.0. See
-# docs/esp32-swd-bridge.md.
+# docs/swd-debugging.md.
 
 import network, socket, time, machine, binascii, struct, os, select
 from machine import Pin

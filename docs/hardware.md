@@ -17,43 +17,23 @@ ARM Cortex 10-pin layout, so a stock Cortex debug cable does not fit as is.
 
 The board has no pin numbers printed; the numbers below are the ones used in the
 photo, with the board oriented as shown (pin 1 = bottom of the right-hand
-column). The ESP32 column gives the GPIO numbers that `tools/` use.
+column).
 
 ![P2 debug header pinout](debug-header.webp)
 
-| Left column (top → bottom) | ESP32 GPIO | Right column (top → bottom) | ESP32 GPIO |
-|----------------------------|------------|-----------------------------|------------|
-| 10 · 3V3                   | 15         | 9 · SWDIO                   | 8          |
-| 8 · GND                    | 7          | 7 · SWCLK                   | 9          |
-| 6 · GND                    | 6          | 5 · NC                      | 11         |
-| 4 · NC                     | 5          | 3 · NC                      | 12         |
-| 2 · GND                    | 4          | 1 · nRESET                  | 13         |
+| Left column (top → bottom) | Right column (top → bottom) |
+|----------------------------|-----------------------------|
+| 10 · 3V3                   | 9 · SWDIO                   |
+| 8 · GND                    | 7 · SWCLK                   |
+| 6 · GND                    | 5 · NC                      |
+| 4 · NC                     | 3 · NC                      |
+| 2 · GND                    | 1 · nRESET                  |
 
 SWDIO and SWCLK were confirmed by having the firmware toggle them (see
 `PIN_BLINK` in `app/main.c`), 3V3 and nRESET with a meter, and GND and NC by
-reading the pins from the ESP32. Only SWDIO, SWCLK, nRESET and GND are needed to
-flash.
-
-## Wiring an ESP32
-
-`tools/dumplib.py` picks the SWD pins by board, so the same scripts run on either
-ESP32:
-
-| P2 pin     | ESP32-S3 | ESP32-C6 SuperMini |
-|------------|----------|--------------------|
-| 9 · SWDIO  | GPIO8    | GPIO18             |
-| 7 · SWCLK  | GPIO9    | GPIO19             |
-| 1 · nRESET | GPIO13   | GPIO3              |
-| 10 · 3V3   | 3V3      | 3V3                |
-| 2 · GND    | GND      | GND                |
-
-> ⚠️ 3V3 joins the two boards' supplies: either the ESP32 powers the module (on
-> the bench, from USB) or the module powers the ESP32 (built into the case).
-> Never have both powered from separate sources with 3V3 connected; when in
-> doubt, connect GND only.
-
-An ESP32-C6 left inside the case gives SWD over Wi-Fi: see
-[ESP32 SWD bridge](esp32-swd-bridge.md).
+reading the pins over SWD. Only SWDIO, SWCLK, nRESET and GND are needed to
+flash. Wiring a programmer or an ESP32, flashing and debugging:
+[SWD debugging](swd-debugging.md).
 
 ## Flash map
 
