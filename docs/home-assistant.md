@@ -23,8 +23,8 @@ MQTT broker, no custom Home Assistant plugin.
 
 Like ESPHome's `api: encryption: key:` (Noise_NNpsk0_25519_ChaChaPoly_SHA256,
 `app/noise.c` with [Monocypher](https://monocypher.org) for X25519 and
-ChaCha20-Poly1305). Off by default; *Firmware update → Home Assistant
-encryption* (`/encryption`, behind the login) makes a new key, shows it, or
+ChaCha20-Poly1305). Off by default; *Encryption* on the main page
+(`/encryption`, behind the login) makes a new key, shows it, or
 turns encryption off. The status page shows whether it is on, with a warning
 box while it is off. The key is kept in flash (`0x3EF00`).
 
@@ -33,12 +33,11 @@ box while it is off. The key is kept in flash (`0x3EF00`).
 - Each connection starts with a key exchange of two X25519 operations, about
   1.9 s each at the module's 8 MHz: about 4 s in which the module does nothing
   else. Home Assistant waits up to 60 s.
-- Flash: the encryption takes about 11 KB. Next to the research tools it
-  needs the 103 KB slots of 1.16 or the 116 KB slots of 1.18;
+- Flash: the encryption takes about 11 KB;
   `EXTRA=-DNO_RESEARCH ./build.sh` leaves the [research tools](research-tools.md) out.
 - Tested on a PC with Home Assistant's client library (aioesphomeapi): right
-  key, no key, wrong key, encryption off, and a simulated 4 s key exchange. On
-  the module Home Assistant has been connected with a key since 1.17.0.
+  key, no key, wrong key, encryption off, and a simulated 4 s key exchange, and
+  on the module with Home Assistant using a key.
 
 ## Web interface switch
 

@@ -36,14 +36,6 @@ If the module last ran from BOOT1, it keeps doing so: after writing the app
 over SWD, also erase `0x3EA00`–`0x3EBFF` (the slot record), then BOOT0 starts
 (see [Common tasks](swd-debugging.md#common-tasks)).
 
-### Updating from 1.10.4 or older
-
-The bootloader of 1.10.4 and older has a single slot and takes at most 95 KB,
-so the current firmware cannot be uploaded through it. Write both files above
-over SWD. The settings are kept; endpoint names stored by the old version are
-not taken over. Updating from 1.12 to 1.17: see
-[Firmware update](firmware-update.md#to-the-116-kb-slots-118).
-
 ## 3. Connect it to your Wi-Fi
 
 Without saved Wi-Fi credentials the module opens a setup hotspot with a
@@ -59,6 +51,6 @@ opens the page first chooses it. See [Login and password](login-and-password.md)
 ## 5. Add it to Home Assistant
 
 *Settings → Devices → ESPHome*, by the module's IP. Turn on the
-[encryption](home-assistant.md#encryption) first (*Firmware update → Home
-Assistant encryption*): it is off until then, and the status page warns about
+[encryption](home-assistant.md#encryption) first (*Encryption* on the main
+page): it is off until then, and the status page warns about
 it. See [Home Assistant](home-assistant.md).

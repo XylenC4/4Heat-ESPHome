@@ -29,8 +29,9 @@ A session ends after 12 h unused, or with *Log out* on the status page.
 
 ## Changing the password
 
-On *Firmware update* (`/update`): enter the current password and the new one
-twice. Every other session ends.
+*Password* on the main page leads to the password section of *Firmware update*
+(`/update#pw`): enter the current password and the new one twice. Every other
+session ends.
 
 ## Wrong passwords
 
@@ -43,8 +44,7 @@ twice. Every other session ends.
 Browsers that are already logged in keep working during a lockout. A correct
 password clears the count of that address.
 
-The password is kept in flash as a salted SHA-256, never in plain text. A
-password stored by 1.13 (in plain text) is still accepted.
+The password is kept in flash as a salted SHA-256, never in plain text.
 
 ## Forgot the password?
 

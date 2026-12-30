@@ -2,9 +2,9 @@
 <input type=password id=n1 placeholder='New password'><input type=password id=n2 placeholder='Repeat the new password'><button id=nb>Set password</button><p id=ns></p></div>
 <div id=main hidden><p id=fg hidden>Forgot the password? Just set a new one here.</p><h2><a href=/ title="Main page"><img src=/home.svg width=22 height=22 alt="Main page" style="vertical-align:-2px;margin-right:8px"></a>Firmware update</h2>
 <p style='font-size:13px;color:#666'>Upload an app image (.bin). The module checks it and starts it. The previous version is kept: press reset 5 times, each within 10 s, to go back.</p>
-<input type=password id=p placeholder='Current password (only to change it)'><input type=file id=f accept='.bin'><button onclick='u()'>Upload &amp; apply</button><p id=s></p>
-<input type=password id=w placeholder='New password (8-32 characters, no spaces)'><input type=password id=w2 placeholder='Repeat the new password'><button onclick='c()'>Set password</button>
-<p><a href='/'>&larr; Back</a></p><p id=en hidden><a href='/encryption'>Home Assistant encryption</a></p></div>
+<input type=file id=f accept='.bin'><button onclick='u()'>Upload &amp; apply</button>
+<h3 id=pw>Password</h3><input type=password id=p placeholder='Current password'><input type=password id=w placeholder='New password (8-32 characters, no spaces)'><input type=password id=w2 placeholder='Repeat the new password'><button onclick='c()'>Set password</button><p id=s></p>
+<p><a href='/'>&larr; Back</a></p></div>
 <script>var $=i=>document.getElementById(i),m=t=>$('s').innerText=t;
 function r(u,h,b){fetch(u,{method:'POST',headers:h,body:b}).then(x=>x.text()).then(m).catch(e=>m('Failed: '+e.message))}
 function u(){var f=$('f').files[0];if(f){m('Uploading '+f.size+' bytes...');r('/ota',{},f)}}
@@ -12,4 +12,4 @@ function c(){if($('w').value!=$('w2').value)return m('The two new passwords diff
 /* first start: only the new password, twice */
 function n(){var s=t=>$('ns').textContent=t;if($('n1').value!=$('n2').value)return s('The two passwords differ');fetch('/ota-password',{method:'POST',headers:{'X-OTA-New':$('n1').value}}).then(x=>x.text().then(t=>{s(t);if(x.ok)location='/'})).catch(e=>s('Failed: '+e.message))}
 $('nb').onclick=n;$('n2').onkeydown=e=>{if(e.key=='Enter')n()};
-fetch('/page.txt').then(x=>x.text()).then(t=>{var f=/pw=0/.test(t);$('first').hidden=!f;$('main').hidden=f;$('fg').hidden=!/ap=1/.test(t);$('en').hidden=!/auth=1/.test(t);if(f)$('n1').focus()})</script>
+fetch('/page.txt').then(x=>x.text()).then(t=>{var f=/pw=0/.test(t);$('first').hidden=!f;$('main').hidden=f;$('fg').hidden=!/ap=1/.test(t);if(f)$('n1').focus();else if(location.hash=='#pw')$('p').focus()})</script>

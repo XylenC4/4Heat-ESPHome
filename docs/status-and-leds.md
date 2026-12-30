@@ -4,6 +4,12 @@
 
 ## Status page (`/`)
 
+The main page. Its links lead to *All datapoints*, *Wi-Fi*, *Encryption* (the
+[ESPHome key](home-assistant.md#encryption)), *Password* (the password section
+of the Firmware update page, see [Login and password](login-and-password.md)),
+*Firmware update* and *Log out*.
+It shows:
+
 - link state;
 - the controller's product code, version, revision, firmware code and date
   (*not reported* = the controller does not answer it; *unconfirmed* = taken
