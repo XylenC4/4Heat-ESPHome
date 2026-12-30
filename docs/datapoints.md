@@ -194,9 +194,12 @@ values, and whether a written value survives a power cut, are not tested yet.
 
 ### Save and restore all settings
 
-- **Save** writes a CSV file (comma-separated, UTF-8; needs a complete discovery
-  in this browser). The first row names the columns, then there is one row per
-  datapoint, also the read-only ones and the single bits:
+- **Save** writes a CSV file (comma-separated, UTF-8). The first row names the
+  columns, then there is one row per datapoint, also the read-only ones and the
+  single bits. With a complete discovery in this browser the file holds every
+  datapoint of it. Without one, the settings come from the
+  [ID list](#discovery) of the connected device (those that answer), and the
+  ESPHome configuration only from the rows the page has (your selection):
 
   | Column | Content |
   |--------|---------|
@@ -210,9 +213,11 @@ values, and whether a written value survives a power cut, are not tested yet.
   the columns are found by their names, separated by commas or semicolons (as a
   spreadsheet saves it). It puts the ESPHome configuration of the file on the
   page as unsaved changes, so *Save ESPHome configuration* stores it and
-  *Restore ESPHome selection* drops it. Then it lists the settings that differ
-  and writes the ticked ones one by one, each read back. Values outside a known
-  range are left out.
+  *Restore ESPHome selection* drops it; datapoints of the file that are not on
+  the page are counted (start a discovery to restore them too). Then it reads
+  every setting of the file from the controller, lists those that differ, and
+  writes the ticked ones one by one, each read back. Values outside a known
+  range are left out. No discovery is needed.
 
 Tested on the module: saving the CSV. Tested with the earlier text file:
 restoring a file without differences, and one with an ESPHome change (shown as
