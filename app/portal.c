@@ -295,9 +295,24 @@ static int form_field(const char *body, int blen, const char *key, char *out, in
 	"button{background:#c0392b;color:#fff;border:0;font-weight:600}a{color:#c0392b}" \
 	"</style>"
 
+/* What a page request gets: a loader that fetches the bundle of all pages
+   (/ui.txt, see tools/mkpages.py; the browser caches it) and shows the page
+   named between the two parts; if the bundle does not come, it tries again. */
+#define UI_LOADER_A HDR_HTML_S "<!doctype html><meta name=viewport content='width=device-width,initial-scale=1'><title>4Heat</title>" \
+	"<script>fetch('/ui.txt?v=" UI_VER "').then(r=>r.text()).then(t=>{t=t.split('\\0');document.open();document.write(t[0]+t[t.indexOf('"
+#define UI_LOADER_B "')+1]);document.close()}).catch(()=>setTimeout(()=>location.reload(),2000))</script>"   /* busy module: try again */
+
+/* header of every text list (/x.txt) */
+static const char HDR_TXT[] = "HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nCache-Control:no-store\r\nConnection:close\r\n\r\n";
+
 /* append helpers (bounded) */
 static int sapp(char *b, int n, int max, const char *s){
 	int l=(int)strlen(s); if (n+l < max){ memcpy(b+n,s,l); n+=l; } return n;
+}
+static void tx_page(cli_t *c, const char *name){
+	int n = sapp(c->buf, 0, sizeof(c->buf), UI_LOADER_A);
+	n = sapp(c->buf, n, sizeof(c->buf), name);
+	tx_start(c, sapp(c->buf, n, sizeof(c->buf), UI_LOADER_B));
 }
 static int uapp(char *b, int n, int max, uint32_t v){
 	char t[10]; int k = 0;
@@ -353,7 +368,7 @@ static int kv(char *b, int n, int max, const char *k, int v) { n=sapp(b,n,max,k)
 static int page_status_txt(char *b, int max)
 {
 	int n=0, i;
-	n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nCache-Control:no-store\r\nConnection:close\r\n\r\n");
+	n=sapp(b,n,max,HDR_TXT);
 	n=kv(b,n,max,"pw",otapw_is_set()); n=kv(b,n,max,"enc",apikey_get() != 0); n=kv(b,n,max,"weboff",web_off() && web_paired());
 	n=sapp(b,n,max,"ip="); for (i=0;i<4;i++){ n=iapp(b,n,max,gIp[i]); if(i<3) b[n++]='.'; } b[n++]='\n';
 	n=kv(b,n,max,"scan",g_link_state == LINK_SCAN || stove_link_scan_paused());
@@ -429,7 +444,7 @@ static int page_stove_txt(char *b, int max)
 static int pb_head(char *b, int n, int max, uint8_t kind)
 {
 	int k = pagebuf_kind() == kind;
-	n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nCache-Control:no-store\r\nConnection:close\r\n\r\n#");
+	n=sapp(b,n,max,HDR_TXT); n=sapp(b,n,max,"#");
 	n=uapp(b,n,max,k ? pagebuf_gen() : 0u); b[n++]=';';
 	n=iapp(b,n,max,k ? (int)pagebuf_first() : 0); b[n++]=';';
 	n=iapp(b,n,max,k ? (int)pagebuf_next() : 0); b[n++]=';';
@@ -581,7 +596,7 @@ static int list_fill(cli_t *c)
 #endif
 	if (c->lhead) {
 		c->lhead = 0;
-		n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nCache-Control:no-store\r\nConnection:close\r\n\r\n#");
+		n=sapp(b,n,max,HDR_TXT); n=sapp(b,n,max,"#");
 		if (c->lkind == LIST_SCAN) {
 			n=uapp(b,n,max,scanlog_gen()); b[n++]=';';
 			n=iapp(b,n,max,(int)scanlog_first()); b[n++]=';';
@@ -763,7 +778,7 @@ static int page_networks(char *b, int max)
 {
 	uint8_t pin[6];
 	int n=0, i;
-	n=sapp(b,n,max,"HTTP/1.0 200 OK\r\nContent-Type:text/plain;charset=utf-8\r\nConnection:close\r\n\r\n#");
+	n=sapp(b,n,max,HDR_TXT); n=sapp(b,n,max,"#");
 	n=macapp(b,n,max,g_ap_mac); b[n++]=';';
 	n=iapp(b,n,max,g_ap_rssi); b[n++]=';';
 	n=iapp(b,n,max,g_ap_dns); b[n++]=';';
@@ -838,7 +853,7 @@ static int gate(cli_t *c, int he)
 		page = !strncmp(b, "GET ", 4) && strncmp(b, "GET /dp-", 8);
 		if (e) for (e++; *e && *e != ' ' && *e != '?'; e++) if (*e == '.') page = 0;   /* /x.txt, /x.js */
 	}
-	if (!strncmp(b, "GET /home.svg", 13)) return 0;            /* the home icon: no secret, also before a password is set */
+	if (!strncmp(b, "GET /home.svg", 13) || !strncmp(b, "GET /ui.txt", 11)) return 0;   /* the home icon and the pages: no secret, also before a password is set */
 	if (!otapw_is_set()) {	/* first start: only setting a password, no login */
 		if (pwpage || pwset) return 0;
 		if (page)
@@ -878,8 +893,11 @@ static void handle_request(cli_t *c)
 	} else if (!strncmp(c->buf, "GET /home.svg", 13)) {
 		tx_start_p(c, FILE_HOME_SVG, sizeof(FILE_HOME_SVG) - 1);
 		return;
+	} else if (!strncmp(c->buf, "GET /ui.txt", 11)) {
+		tx_start_p(c, FILE_UI, sizeof(FILE_UI) - 1);
+		return;
 	} else if (!strncmp(c->buf, "GET /login", 10)) {
-		tx_start_p(c, PAGE_LOGIN, sizeof(PAGE_LOGIN) - 1);
+		tx_page(c, "login");
 		return;
 	} else if (!strncmp(c->buf, "GET /page.txt", 13)) {     /* what /login and /update show; open like them */
 		n=sapp(c->buf,0,sizeof(c->buf),"HTTP/1.0 200 OK\r\nContent-Type:text/plain\r\nCache-Control:no-store\r\nConnection:close\r\n\r\npw=");
@@ -903,8 +921,8 @@ static void handle_request(cli_t *c)
 			join_pin_set(apn ? mac : 0);
 			app_save_creds(ssid, psk, psk[0] ? 2 : 1);
 			c->reboot_after = WLR_SETTINGS;
-			tx_start_p(c, PAGE_SAVED, sizeof(PAGE_SAVED) - 1);
-		} else tx_start_p(c, PAGE_SETUP, sizeof(PAGE_SETUP) - 1);
+			tx_page(c, "saved");
+		} else tx_page(c, "setup");
 		return;
 	} else if (!strncmp(c->buf, "POST /ota-password ", 19)) {
 		n = set_password(c, he);
@@ -918,7 +936,7 @@ static void handle_request(cli_t *c)
 		n = iapp(c->buf, n, sizeof(c->buf), r);
 #endif
 	} else if (!strncmp(c->buf, "GET /encryption", 15)) {
-		tx_start_p(c, PAGE_ENCRYPTION, sizeof(PAGE_ENCRYPTION) - 1);
+		tx_page(c, "encryption");
 		return;
 	} else if (!strncmp(c->buf, "GET /apikey.txt", 15)) {
 		char k[45];
@@ -973,7 +991,7 @@ static void handle_request(cli_t *c)
 		pb_from(c, 14, LIST_SNIFF, PB_SNIFF);
 		n = list_fill(c);
 	} else if (!strncmp(c->buf, "GET /sniff", 10)) {
-		tx_start_p(c, PAGE_SNIFF, sizeof(PAGE_SNIFF) - 1);
+		tx_page(c, "sniff");
 		return;
 	} else if (!gAp && (!strncmp(c->buf, "POST /sniff-start", 17) || !strncmp(c->buf, "POST /sniff-stop", 16))) {
 		const char *pw, *v; int pn = hdr_str(c->buf, he, "X-OTA-Password", &pw), vn, k;
@@ -990,7 +1008,7 @@ static void handle_request(cli_t *c)
 		pb_from(c, 14, LIST_PROBE, PB_PROBE);
 		n = list_fill(c);
 	} else if (!strncmp(c->buf, "GET /probe", 10)) {
-		tx_start_p(c, PAGE_PROBE, sizeof(PAGE_PROBE) - 1);
+		tx_page(c, "probe");
 		return;
 	} else if (!gAp && !strncmp(c->buf, "POST /probe-start", 17)) {
 		const char *pw, *l, *r; int pn = hdr_str(c->buf, he, "X-OTA-Password", &pw), ln = hdr_str(c->buf, he, "X-Letters", &l), rn = hdr_str(c->buf, he, "X-Range", &r), k, j;
@@ -1010,7 +1028,7 @@ static void handle_request(cli_t *c)
 		             : k < 0 ? RESP("400 Bad Request", "Letters: only " PROBE_ALLOWED " (B and J write); range: from-to, at most 5000 IDs") : RESP("409 Conflict", "Busy: discovery (also one waiting for the Datapoints page), probe or listening running"));
 #endif
 	} else if (!strncmp(c->buf, "GET /datapoints", 15)) {
-		tx_start_p(c, PAGE_DATAPOINTS, sizeof(PAGE_DATAPOINTS) - 1);
+		tx_page(c, "datapoints");
 		return;
 	} else if (!strncmp(c->buf, "GET /dp-read?", 13)) {
 		uint32_t key;
@@ -1034,18 +1052,18 @@ static void handle_request(cli_t *c)
 		c->list = 0; c->lkind = LIST_WLOG;
 		n = list_fill(c);
 	} else if (!gAp && !strncmp(c->buf, "GET /wifi", 9)) {
-		tx_start_p(c, PAGE_WIFI, sizeof(PAGE_WIFI) - 1);
+		tx_page(c, "wifi");
 		return;
 	} else if (!strncmp(c->buf, "GET /update", 11)) {
-		tx_start_p(c, PAGE_UPDATE, sizeof(PAGE_UPDATE) - 1);
+		tx_page(c, "update");
 		return;
 	} else if (gAp && !strncmp(c->buf, "GET /rescan", 11)) {
 		c->rescan_after = 1;
-		tx_start_p(c, PAGE_RESCAN, sizeof(PAGE_RESCAN) - 1);
+		tx_page(c, "rescan");
 		return;
 	} else {
-		if (gAp) tx_start_p(c, PAGE_SETUP, sizeof(PAGE_SETUP) - 1);
-		else     tx_start_p(c, PAGE_STATUS, sizeof(PAGE_STATUS) - 1);
+		if (gAp) tx_page(c, "setup");
+		else     tx_page(c, "status");
 		return;
 	}
 	tx_start(c, n);

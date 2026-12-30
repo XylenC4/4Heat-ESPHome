@@ -57,10 +57,9 @@ SRCS="
 OBJS=""
 for s in $SRCS; do
   o="$OUT/$(echo "$s" | tr /. _).o"
-  case "$s" in   # link-time optimisation where nothing calls in by name (tests, linker script)
-    $VEND/*|app/monocypher.c|app/noise.c) L=-flto ;; *) L= ;;
-  esac
-  $CC $CFLAGS $L -c "$s" -o "$o"
+  # link-time optimisation for every file (about 2.7 KB); the RAM sections the
+  # bootloader and the debug tools use (.noinit, .wifilog, mailbox) are fixed in the linker script
+  $CC $CFLAGS -flto -c "$s" -o "$o"
   OBJS="$OBJS $o"
 done
 
