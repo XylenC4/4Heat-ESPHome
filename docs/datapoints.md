@@ -194,10 +194,27 @@ values, and whether a written value survives a power cut, are not tested yet.
 
 ### Save and restore all settings
 
-- **Save** reads every setting (`B…`) fresh from the controller into a text file
-  (needs a complete discovery in this browser).
-- **Restore** accepts only a complete file from a controller with the same
-  product code, lists the settings that differ, and writes the ticked ones one by
-  one, each read back. Values outside a known range are left out.
+- **Save** writes a CSV file (comma-separated, UTF-8; needs a complete discovery
+  in this browser). The first row names the columns, then there is one row per
+  datapoint, also the read-only ones and the single bits:
 
-Restoring has only been tested in simulation so far.
+  | Column | Content |
+  |--------|---------|
+  | `ID`, `Name` | the datapoint and its name |
+  | `Value (raw)`, `Value` | only for settings (`B…`): the value, read fresh from the controller |
+  | `ESPHome` | `1` = offered to Home Assistant, `0` = not |
+  | `Own name`, `Unit`, `Lowest (raw)`, `Highest (raw)`, `Update interval (s)`, `Bitwise` | the ESPHome configuration as the module has it; empty = what the table has |
+  | `Controller` | the controller's product code |
+
+- **Restore** accepts only a file from a controller with the same product code;
+  the columns are found by their names, separated by commas or semicolons (as a
+  spreadsheet saves it). It puts the ESPHome configuration of the file on the
+  page as unsaved changes, so *Save ESPHome configuration* stores it and
+  *Restore ESPHome selection* drops it. Then it lists the settings that differ
+  and writes the ticked ones one by one, each read back. Values outside a known
+  range are left out.
+
+Tested on the module: saving the CSV. Tested with the earlier text file:
+restoring a file without differences, and one with an ESPHome change (shown as
+not saved, then dropped). Writing settings back has only been tested in
+simulation so far.
