@@ -93,7 +93,7 @@
 #define ACTION_IDLE    4
 #define ACTION_FAN     6
 #define NBTN           3
-#define NUMBER_MAX     999999                    /* raw-control ceiling: int form... */
+#define NUMBER_MAX     999999.0f
 
 /* entity index: 0..2 buttons, 3 LED brightness, 4 thermostat (only listed when
    the stove has state + setpoint), 5 web interface switch, then one entity per datapoint (sensor, text
@@ -128,48 +128,10 @@ static int nth_bits(int k){ int j; for (j=0;j<(int)g_dp_count;j++) if (is_bits(j
 static int idx_bits(void) { return IDX_DP0 + (int)g_dp_count + n_raw(); }
 static int nent(void) { return idx_bits() + 8 * n_bits(); }
 static int nth_raw(int k){ int j; for (j=0;j<(int)g_dp_count;j++) if (has_raw_number(j) && k-- == 0) return j; return -1; }
-
-/* ---- float32 without soft-float ----------------------------------------
-   No float arithmetic in the image (libgcc's soft-float is ~3.7 KB): values go
-   out as IEEE-754 bits built from integers, commands come in as bits and are
-   rounded to an integer once. */
-/* int32 -> float32 bits, round-to-nearest-even (same bits as a (float) cast) */
-static uint32_t i2f_bits(int32_t x){
-	uint32_t mag = x < 0 ? 0u - (uint32_t)x : (uint32_t)x, sg = x < 0 ? 0x80000000u : 0;
-	int s = 0;
-	if (!mag) return 0;
-	while ((mag >> s) >= (1u << 24)) s++;
-	if (s) {
-		uint32_t m = mag >> s, rem = mag & ((1u << s) - 1), half = 1u << (s - 1);
-		if (rem > half || (rem == half && (m & 1))) m++;
-		if (m >> 24) { m >>= 1; s++; }
-		mag = m;
-	} else while (!(mag >> 23)) { mag <<= 1; s--; }
-	return sg | ((uint32_t)(150 + s) << 23) | (mag & 0x007FFFFFu);
-}
-/* b / k for k = 10 (s = 3) or 100 (s = 6), same bits as v / 10.0f or v / 100.0f */
-static uint32_t div_bits(uint32_t b, uint32_t k, int s){
-	uint32_t M = (1u << 23) | (b & 0x007FFFFFu), N, R;
-	if (!b) return 0;
-	if ((M << s) / k < (1u << 23)) s++;
-	N = (M << s) / k; R = (M << s) % k;
-	if (2 * R > k || (2 * R == k && (N & 1))) N++;    /* cannot reach 2^24 */
-	return (b & 0x80000000u) | ((((b >> 23) & 0xFFu) - s) << 23) | (N & 0x007FFFFFu);
-}
-/* float32 bits -> nearest int (halves away from zero); INT32_MIN for NaN, inf, |v| >= 2^31 */
-static int32_t f2i_round(uint32_t b){
-	int e = (int)((b >> 23) & 0xFFu) - 127;
-	uint32_t m = (b & 0x007FFFFFu) | 0x00800000u, r;
-	if (e > 30) return (int32_t)0x80000000u;
-	r = e < -1 ? 0 : e >= 23 ? m << (e - 23) : ((m >> (22 - e)) + 1) >> 1;
-	return (b >> 31) ? -(int32_t)r : (int32_t)r;
-}
-
-/* the datapoint's value as float32 bits (was: float dp_float) */
-static uint32_t dp_float_bits(int j){
+static float dp_float(int j){
 	const dpinfo_t *i = dp_info(j);
-	uint32_t v = i2f_bits(g_dp[j].val);
-	return !i ? v : (i->flags & DPF_CENTI) ? div_bits(v, 100, 6) : (i->flags & DPF_DECI) ? div_bits(v, 10, 3) : v;
+	float v = (float)g_dp[j].val;
+	return !i ? v : (i->flags & DPF_CENTI) ? v / 100.0f : (i->flags & DPF_DECI) ? v / 10.0f : v;
 }
 
 /* thermostat: state + setpoint required, room temperature optional */
@@ -348,9 +310,9 @@ static void list_dp(apicli_t *c, pbuf *p, int j){
 		int32_t lo = i->min, hi = i->max;
 		const char *u = dpname_unit(key);
 		dpname_lim(key, &lo, &hi);
-		pb_opt_float(p, 6, i2f_bits(lo));
-		pb_float(p, 7, i2f_bits(hi));
-		pb_float(p, 8, 0x3F800000u);                  /* 1.0f */
+		pb_opt_float(p, 6, (float)lo);
+		pb_float(p, 7, (float)hi);
+		pb_float(p, 8, 1.0f);
 		pb_opt_bool(p, 9, off);
 		put_category(p, 10, i);
 		pb_opt_string(p, 11, u ? u : i->unit);
@@ -418,8 +380,8 @@ static void send_list_idx(apicli_t *c, int idx){
 		pb_fixed32(&p, 2, KEY_LED_BRIGHTNESS);
 		pb_string(&p, 3, "LED brightness");
 		pb_string(&p, 5, "mdi:led-on");
-		pb_float(&p, 7, 0x42C80000u);                  /* 100.0f, min 0 = default */
-		pb_float(&p, 8, 0x3F800000u);                  /* 1.0f */
+		pb_float(&p, 7, 100.0f);                      /* min 0 = default */
+		pb_float(&p, 8, 1.0f);
 		pb_varint_field(&p, 10, EC_CONFIG);
 		pb_string(&p, 11, "%");
 		pb_varint_field(&p, 12, NUMBER_MODE_SLIDER);
@@ -442,12 +404,12 @@ static void send_list_idx(apicli_t *c, int idx){
 		pb_opt_bool(&p, 5, clim_room() >= 0);         /* supports_current_temperature */
 		pb_varint_field(&p, 7, CLIMATE_OFF);          /* supported_modes */
 		pb_varint_field(&p, 7, CLIMATE_HEAT);
-		pb_float(&p, 8, i2f_bits(i ? i->min : 5));
-		pb_float(&p, 9, i2f_bits(i ? i->max : 35));
-		pb_float(&p, 10, 0x3F800000u);                /* 1.0f */
+		pb_float(&p, 8, (float)(i ? i->min : 5));
+		pb_float(&p, 9, (float)(i ? i->max : 35));
+		pb_float(&p, 10, 1.0f);
 		pb_varint_field(&p, 12, 1);                   /* supports_action */
 		pb_string(&p, 19, "mdi:fireplace");
-		pb_float(&p, 21, (dp_info(clim_room()) && (dp_info(clim_room())->flags & DPF_CENTI)) ? 0x3DCCCCCDu : 0x3F800000u);   /* 0.1f : 1.0f */
+		pb_float(&p, 21, (dp_info(clim_room()) && (dp_info(clim_room())->flags & DPF_CENTI)) ? 0.1f : 1.0f);
 		enq(c, MT_LIST_CLIMATE, gScratch, p.len);
 	} else if (idx >= IDX_DP0 + (int)g_dp_count) {    /* raw parameter control (number) */
 		char oid[16], name[DPNAME_LEN + 8];
@@ -468,11 +430,11 @@ static void send_list_idx(apicli_t *c, int idx){
 			int32_t lo = 0, hi = (int32_t)NUMBER_MAX;
 			const char *u = dpname_unit(key);
 			dpname_lim(key, &lo, &hi);
-			pb_opt_float(&p, 6, i2f_bits(lo));
-			pb_float(&p, 7, i2f_bits(hi));
+			pb_opt_float(&p, 6, (float)lo);
+			pb_float(&p, 7, (float)hi);
 			pb_opt_string(&p, 11, u);
 		}
-		pb_float(&p, 8, 0x3F800000u);                 /* 1.0f */
+		pb_float(&p, 8, 1.0f);
 		pb_varint_field(&p, 9, 1);                    /* disabled_by_default */
 		pb_varint_field(&p, 10, EC_CONFIG);
 		pb_varint_field(&p, 12, NUMBER_MODE_BOX);
@@ -484,7 +446,7 @@ static void send_raw_number_state(apicli_t *c, int j){
 	pbuf p; dp_t *d = &g_dp[j];
 	pb_init(&p, gScratch, sizeof(gScratch));
 	pb_fixed32(&p, 1, d->key | KEY_NUMBER_BIT);
-	if (d->valid) pb_opt_float(&p, 2, i2f_bits(d->val));
+	if (d->valid) pb_opt_float(&p, 2, (float)d->val);
 	else          pb_varint_field(&p, 3, 1);
 	enq(c, MT_STATE_NUMBER, gScratch, p.len);
 }
@@ -496,8 +458,8 @@ static void send_climate_state(apicli_t *c){
 	pb_fixed32(&p, 1, KEY_CLIMATE);
 	if (!g_dp[st].valid) { pb_varint_field(&p, 17, 1); enq(c, MT_STATE_CLIMATE, gScratch, p.len); return; }
 	pb_opt_varint(&p, 2, st_mode(g_dp[st].val));
-	if (rt >= 0 && g_dp[rt].valid) pb_opt_float(&p, 3, dp_float_bits(rt));
-	if (g_dp[sp].valid) pb_opt_float(&p, 4, i2f_bits(g_dp[sp].val));
+	if (rt >= 0 && g_dp[rt].valid) pb_opt_float(&p, 3, dp_float(rt));
+	if (g_dp[sp].valid) pb_opt_float(&p, 4, (float)g_dp[sp].val);
 	pb_opt_varint(&p, 8, st_action(g_dp[st].val));
 	enq(c, MT_STATE_CLIMATE, gScratch, p.len);
 }
@@ -506,7 +468,7 @@ static void send_state_idx(apicli_t *c, int idx){
 	pbuf p; pb_init(&p, gScratch, sizeof(gScratch));
 	if (idx == IDX_LED) {
 		pb_fixed32(&p, 1, KEY_LED_BRIGHTNESS);
-		pb_opt_float(&p, 2, i2f_bits(led_brightness()));
+		pb_opt_float(&p, 2, (float)led_brightness());
 		enq(c, MT_STATE_NUMBER, gScratch, p.len);
 		return;
 	}
@@ -530,7 +492,7 @@ static void send_state_idx(apicli_t *c, int idx){
 		if (is_bits(j) && !stove_bit_on(j, STOVE_BYTE)) return;
 		if (k == DPK_SENSOR || k == DPK_NUMBER) {
 			pb_fixed32(&p, 1, k == DPK_NUMBER ? d->key | KEY_NUMBER_BIT : d->key);
-			if (d->valid) pb_opt_float(&p, 2, dp_float_bits(j));
+			if (d->valid) pb_opt_float(&p, 2, dp_float(j));
 			else          pb_varint_field(&p, 3, 1);   /* missing_state: not received yet */
 			enq(c, k == DPK_NUMBER ? MT_STATE_NUMBER : MT_STATE_SENSOR, gScratch, p.len);
 		} else {                                      /* text sensor / select */
@@ -601,14 +563,16 @@ static void cmd_decode(const uint8_t *p, uint32_t n, cmd_t *m){
 		} else return;
 	}
 }
-/* write a B parameter if it is in range; otherwise make the control snap back.
-   v is the raw IEEE-754 bits of the value the control asked for. */
-static void write_param(int j, int32_t v){
+static float u2f(uint32_t u){ union { uint32_t u; float f; } x; x.u = u; return x.f; }
+
+/* write a B parameter if it is in range; otherwise make the control snap back */
+static void write_param(int j, float v){
 	const dpinfo_t *i = dp_info(j);
-	int32_t lo = 0, hi = NUMBER_MAX, l, h;
-	if (is_control(j) && i->kind == DPK_NUMBER) { lo = i->min; hi = i->max; }
-	if (dpname_lim(g_dp[j].key, &l, &h)) { lo = l; hi = h; }   /* the user's limits */
-	if (v >= lo && v <= hi && stove_link_write('B', DP_ID(g_dp[j].key), (uint32_t)v) == 0)
+	float lo = 0.0f, hi = NUMBER_MAX;
+	int32_t l, h;
+	if (is_control(j) && i->kind == DPK_NUMBER) { lo = (float)i->min; hi = (float)i->max; }
+	if (dpname_lim(g_dp[j].key, &l, &h)) { lo = (float)l; hi = (float)h; }   /* the user's limits */
+	if (v >= lo && v <= hi && stove_link_write('B', DP_ID(g_dp[j].key), (uint32_t)(v + 0.5f)) == 0)
 		mb_log("esphome: parameter write queued");
 	else g_dp[j].dirty = 1;
 }
@@ -628,21 +592,21 @@ static void handle_command(uint32_t type, const uint8_t *payload, uint32_t plen)
 			else if (m.v[3] == CLIMATE_OFF) stove_link_write('J', STOVE_CMD_OFF, 1);
 			mb_log("esphome: thermostat mode");
 		}
-		if (m.v[4]) write_param(clim_sp(), f2i_round(m.v[5]));   /* has_target_temperature */
+		if (m.v[4]) write_param(clim_sp(), u2f(m.v[5]));   /* has_target_temperature */
 		gClimPush = 1;                                /* confirm, or snap back */
 	} else if (key == KEY_WEB && type == MT_SWITCH_CMD) {
 		if (web_set(m.v[2] != 0)) mb_log(m.v[2] ? "esphome: web interface on" : "esphome: web interface off");
 		gWebPush = 1;
 	} else if (key == KEY_LED_BRIGHTNESS && type == MT_NUMBER_CMD) {
-		int32_t v = f2i_round(m.v[2]);
-		if (v >= 0 && v <= 100) led_set_brightness((uint8_t)v);
+		float v = u2f(m.v[2]);
+		if (v >= 0.0f && v <= 100.0f) led_set_brightness((uint8_t)(v + 0.5f));
 		gLedPush = 1;                                 /* confirm (or snap back) in HA */
 	} else if ((key & KEY_NUMBER_BIT) && DP_LETTER(key & ~KEY_NUMBER_BIT) == 'B' &&
 	           (j = stove_find(key & ~KEY_NUMBER_BIT)) >= 0) {
-		if (type == MT_NUMBER_CMD) write_param(j, f2i_round(m.v[2]));
+		if (type == MT_NUMBER_CMD) write_param(j, u2f(m.v[2]));
 		else if (type == MT_SELECT_CMD && prim_kind(j) == DPK_SELECT) {
 			int32_t v = dpinfo_code(dp_info(j), m.str, m.slen);
-			if (v >= 0) write_param(j, v);
+			if (v >= 0) write_param(j, (float)v);
 			else g_dp[j].dirty = 1;
 		}
 	}
