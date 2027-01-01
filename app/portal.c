@@ -25,6 +25,7 @@
 #include "dpname.h"
 #include "dpinfo.h"
 #include "srvcheck.h"
+#include "wififind.h"
 
 extern void reboot(void);
 /* set to request a live rescan (handled in main's loop); AP is dropped+rebuilt */
@@ -1046,6 +1047,13 @@ static void handle_request(cli_t *c)
 		n = dp_edit(c, he, 0);
 	} else if (!gAp && !strncmp(c->buf, "POST /wifi-ap ", 14)) {
 		n = set_ap(c, he);
+	} else if (!gAp && !strncmp(c->buf, "POST /wifi-find?", 16)) {   /* ?1 start, ?0 stop */
+		if (c->buf[16] == '1') wififind_start(gNow); else wififind_stop();
+		n = sapp(c->buf, 0, sizeof(c->buf), HDR_TXT);
+		n += wififind_text(c->buf + n, (int)sizeof(c->buf) - n);
+	} else if (!strncmp(c->buf, "GET /wifi-find.txt", 18)) {
+		n = sapp(c->buf, 0, sizeof(c->buf), HDR_TXT);
+		n += wififind_text(c->buf + n, (int)sizeof(c->buf) - n);
 	} else if (!strncmp(c->buf, "GET /networks.txt", 17)) {
 		n = page_networks(c->buf, sizeof(c->buf));
 	} else if (!strncmp(c->buf, "GET /wifilog.txt", 16)) {

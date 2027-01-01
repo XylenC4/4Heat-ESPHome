@@ -4,7 +4,8 @@
      PA06 green link:   on = Home Assistant connected
      PA05 red   error:  on = stove not answering, blink = stove reports an error
                         (error code, safety stop or blocked)
-   Brightness 0..100 % (0 = all dark), set from Home Assistant, kept in flash. */
+   Brightness 0..100 % (0 = all dark), set from Home Assistant, kept in flash.
+   While the Wi-Fi finder runs, they show the signal instead (wififind.h). */
 #ifndef LED_H
 #define LED_H
 #include <stdint.h>

@@ -7,6 +7,7 @@
 #include "stove_link.h"
 #include "stove.h"
 #include "dpinfo.h"
+#include "wififind.h"
 
 #define PWM_PER     999u             /* 8 MHz / 1000 = 8 kHz, no visible flicker */
 #define LEDCFG_MAGIC 0x3144454Cu     /* "LED1" */
@@ -75,6 +76,16 @@ static void put(int led, int on)
 	while (TCC_SYNCBUSY(k_tcc[led]) & (1u << (8 + k_ch[led]))) { }
 }
 
+/* level 0..100 on the full scale (the Wi-Fi finder), not the brightness setting */
+static void put_lvl(int led, uint8_t pct)
+{
+	uint32_t v = ((uint32_t)pct * pct * (PWM_PER + 1u)) / 10000u;
+	if (v == s_cur[led]) return;
+	s_cur[led] = v;
+	TCC_CC(k_tcc[led], k_ch[led]) = v;
+	while (TCC_SYNCBUSY(k_tcc[led]) & (1u << (8 + k_ch[led]))) { }
+}
+
 uint8_t led_brightness(void) { return s_pct; }
 
 void led_set_brightness(uint8_t pct)
@@ -108,7 +119,10 @@ static int stove_alarm(void)
 
 void led_tick(uint32_t ms)
 {
+	uint8_t b, g, r;
 	s_now = ms;
+	if (s_save_pending && ms - s_changed_at >= SAVE_DELAY) { s_save_pending = 0; save(); }
+	if (wififind_leds(&b, &g, &r)) { put_lvl(BLUE, b); put_lvl(GREEN, g); put_lvl(RED, r); return; }
 	switch (MB.state) {                      /* Wi-Fi state machine (main.c) */
 	case 5:  put(BLUE, 1); break;                        /* connected, got IP */
 	case 4:  put(BLUE, (ms / 125u) & 1u); break;         /* connecting: 4 Hz  */
@@ -117,5 +131,4 @@ void led_tick(uint32_t ms)
 	}
 	put(GREEN, esphome_clients() > 0);
 	put(RED, !g_link_present ? 1 : stove_alarm() ? (ms / 500u) & 1u : 0);
-	if (s_save_pending && ms - s_changed_at >= SAVE_DELAY) { s_save_pending = 0; save(); }
 }

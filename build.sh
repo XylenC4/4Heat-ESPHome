@@ -42,7 +42,7 @@ SRCS="
  app/linkcheck.c
  app/srvcheck.c
  app/wifi_join.c
- app/wifilog.c
+ app/wifilog.c app/wififind.c
  app/winc_socket.c
  $VEND/common/source/nm_common.c
  $VEND/driver/source/nmasic.c

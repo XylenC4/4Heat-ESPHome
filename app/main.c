@@ -18,6 +18,7 @@
 #include "wifi_join.h"
 #include "wifilog.h"
 #include "dpname.h"
+#include "wififind.h"
 #include "led.h"
 #include "linkcheck.h"
 #include "srvcheck.h"
@@ -241,6 +242,7 @@ static void wifi_cb(uint8 u8MsgType, void *pvMsg)
 		if (!gApMode && pvMsg && MB.state == 5) {
 			g_ap_rssi = *(sint8 *)pvMsg;
 			wifilog_rssi(g_ap_rssi);
+			wififind_rssi(g_ap_rssi);
 		}
 		break;
 	default: break;
@@ -318,6 +320,7 @@ int main(void)
 		esphome_tick(g_ms);
 		portal_tick(g_ms);
 		ota_tick(g_ms);
+		wififind_tick(g_ms, !gApMode && MB.state == 5);
 		led_tick(g_ms);
 		wifilog_tick(g_ms, !gApMode && MB.state == 5);
 		if (!gApMode) { join_tick(g_ms); link_check_tick(g_ms); if (MB.state == 5) srv_check_tick(g_ms); }

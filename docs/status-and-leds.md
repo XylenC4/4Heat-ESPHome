@@ -42,6 +42,7 @@ It shows:
 | `GET /datapoints.txt` | the ESPHome set with live values, then the text answers; first line: discovery state |
 | `GET /scan.txt?from=N` | the discovery's answers from number N on; frees those before N (what the `/datapoints` page collects) |
 | `GET /wifilog.txt` | the [Wi-Fi log](wifi.md#wi-fi-log) |
+| `GET /wifi-find.txt` | the [Wi-Fi finder](wifi.md#wi-fi-finder): seconds left, signal, best signal, trend |
 | `GET /probe.txt`, `GET /sniff.txt` | [research tools](research-tools.md) |
 
 A discovery with an own list: `POST /stove-rescan` with the header
@@ -62,6 +63,9 @@ values from these lists.
 | green | on = Home Assistant connected |
 | red   | on = stove not answering (also before the first discovery), blink = stove reports an error, safety stop or block |
 | all three, fast | for 10 s when the other firmware slot starts |
+
+While the [Wi-Fi finder](wifi.md#wi-fi-finder) runs (up to 5 min), the LEDs
+show the Wi-Fi signal instead.
 
 Brightness is set with the **LED brightness** slider in Home Assistant
 (Configuration section, 0–100 %, 0 = all off). It is hardware PWM, so there is

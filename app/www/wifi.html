@@ -1,6 +1,8 @@
 <style>table{width:100%;font-size:14px}td{padding:3px;border-bottom:1px solid #ddd}td input{width:auto}</style>
 <h2><a href=/ title="Main page"><img src=/home.svg width=22 height=22 alt="Main page" style="vertical-align:-2px;margin-right:8px"></a>Wi-Fi</h2><p id=i></p><table id=t></table>
 <input type=password id=p placeholder='Upload password'><button onclick=v()>Save &amp; restart</button><p id=s></p>
+<h3>Wi-Fi finder</h3><p>Finds a good place for the module or the access point. For 5 min the LEDs show the signal: <b>blue</b> = compared with the best signal since the start (full = as good as the best, dimmer = worse), <b>green</b> = getting better, <b>red</b> = getting worse. Move slowly and wait 2&ndash;3 s at each place.</p>
+<button id=fb onclick=F()>Start Wi-Fi finder</button><p id=fs></p>
 <div id=l></div><p><a href='/'>&larr; Back</a></p>
 <script>var $=x=>document.getElementById(x),C;
 /* one selectable row per access point of our network plus "Automatic" for all */
@@ -11,6 +13,11 @@ $('i').textContent='Connected to '+C[0].slice(1)+', '+C[1]+' dBm, DNS '+(C[2]=='
 l.sort((a,b)=>b[2]-a[2]).forEach(r=>{var s=r.slice(4).join(';');(g[s]=g[s]||[]).push(r)});
 var m=C.slice(4).join(';');g[m]=g[m]||[];
 Object.keys(g).sort((a,b)=>(b==m)-(a==m)).forEach(s=>{var q=g[s],u=s==m;if(u||q[1])w(u&&'auto',[s+' - Automatic',q.length+' APs',q[0]?q[0][2]+' dBm':'']);q.forEach(r=>w(u&&r[0],[s,r[0]+' ch '+r[1],r[2]+' dBm']))})});
+/* the Wi-Fi finder: "left;now;best;trend" */
+var FT,FO=0;function FS(x){var f=x.trim().split(';'),t=+f[0];FO=t>0;clearTimeout(FT);$('fb').textContent=t?'Stop Wi-Fi finder':'Start Wi-Fi finder';
+$('fs').textContent=t?(f[1]!='0'?'Signal '+f[1]+' dBm, best '+f[2]+' dBm, '+(f[3]=='1'?'getting better':f[3]=='-1'?'getting worse':'steady'):'Waiting for the signal…')+' · '+Math.floor(t/60)+':'+('0'+t%60).slice(-2)+' left':'';if(t)FT=setTimeout(FG,1e3)}
+function FG(){fetch('/wifi-find.txt').then(r=>r.text()).then(FS).catch(()=>{FT=setTimeout(FG,2e3)})}
+function F(){fetch('/wifi-find?'+(FO?0:1),{method:'POST'}).then(r=>r.text()).then(FS).catch(e=>$('fs').textContent='Failed: '+e.message)}FG();
 /* the Wi-Fi log */
 (()=>{var L=$('l'),N=0,D=a=>new Date(Date.now()-a*1e3).toLocaleString([],{weekday:'short',hour:'2-digit',minute:'2-digit',second:'2-digit'});
 function T(h,R,z){var e=document.createElement('h3'),t=document.createElement('table'),m;e.textContent=h;L.append(e,t);R.slice(0,z).forEach(r=>{var o=t.insertRow();r.forEach(x=>o.insertCell().textContent=x)});

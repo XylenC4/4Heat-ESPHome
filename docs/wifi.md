@@ -27,6 +27,28 @@ all are tried again. This is not guaranteed, see [Known issues](known-issues.md)
 
 `/wifi` also shows every other network found before the last connect (2.4 GHz only).
 
+## Wi-Fi finder
+
+Finds a good place for the module (or for the access point or a repeater).
+*Start Wi-Fi finder* on `/wifi` turns it on for 5 min; *Stop Wi-Fi finder*
+ends it sooner. While it runs, the LEDs show the signal of the connected access
+point instead of their [usual meaning](status-and-leds.md#leds):
+
+| LED   | Meaning |
+|-------|---------|
+| blue  | the signal compared with the best one since the start: full = as good as the best, dimmer = worse, dark = 15 dB or more below it; fast blink = no signal yet (not connected) |
+| green | the signal is getting better |
+| red   | the signal is getting worse |
+
+The signal is read twice a second and smoothed; *better* or *worse* means at
+least 1 dB against the value 2 s before, so move slowly and wait 2–3 s at each
+place. The LEDs use their full brightness, whatever the *LED brightness* setting.
+The page shows the signal, the best signal and the time left.
+
+`POST /wifi-find?1` starts it, `POST /wifi-find?0` stops it; both and
+`GET /wifi-find.txt` answer `seconds left;signal;best;trend` (dBm, smoothed;
+trend `1` better, `-1` worse, `0` steady; signal `0` = none yet).
+
 ## Wi-Fi log
 
 On `/wifi`, and as text on `GET /wifilog.txt` (`app/wifilog.c`):

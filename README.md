@@ -19,8 +19,8 @@ interface. Bare-metal C, no RTOS.
   → [Datapoints](docs/datapoints.md#the-datapoints-page)
 - **Tiemme Clima600** heating controller support, read-only in Home Assistant.
   → [Clima600](docs/clima600.md)
-- **Wi-Fi setup portal**, access point selection, and self-healing
-  connection checks. → [Wi-Fi](docs/wifi.md)
+- **Wi-Fi setup portal**, access point selection, a Wi-Fi finder that shows
+  the signal on the LEDs, and self-healing connection checks. → [Wi-Fi](docs/wifi.md)
 - **Firmware updates over Wi-Fi** with two slots and a way back to the previous
   version. → [Firmware update](docs/firmware-update.md)
 - **Every page behind a login**, with a lockout after wrong passwords.
